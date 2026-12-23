@@ -1,13 +1,19 @@
 import React from 'react';
 import {Clock, MapPin, MessageCircle, Phone, UserCheck} from 'lucide-react';
 import {useApp} from '../context/AppContext';
-import {formatDateReadable, formatTimeRangeHHMM, isSalonOpenNow} from '../lib/time';
+import {
+  formatDateReadable,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
+  isSalonOpenNow,
+} from '../lib/time';
 
 export const ContactPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
   const {settings, holidays} = useApp();
   if (!settings) return null;
 
   const openInfo = isSalonOpenNow(settings, holidays);
+  const lunchBreak = getLunchBreakInfo(settings);
   const mapsQuery = encodeURIComponent(`${settings.brandName}, ${settings.address}`);
 
   return (
@@ -96,6 +102,14 @@ export const ContactPage: React.FC<{navigate: (to: string) => void}> = ({navigat
                 {formatTimeRangeHHMM(settings.weekendHours.openTime, settings.weekendHours.closeTime)}
               </span>
             </div>
+            {lunchBreak.enabled && (
+              <div className="py-3 flex items-center justify-between gap-3">
+                <span className="text-ink-muted">{lunchBreak.label}</span>
+                <span className="font-mono-num font-semibold text-accent">
+                  {formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)}
+                </span>
+              </div>
+            )}
             <div className="py-3 flex items-center justify-between gap-3">
               <span className="text-ink-muted">Time Zone</span>
               <span className="font-mono-num text-ink">Asia/Kolkata (IST)</span>

@@ -1,4 +1,18 @@
-import {auth, authFetch, logOutFirebase, requireAuthFetch} from '../lib/firebase';
+import {
+  adminFetch,
+  clearAdminSessionToken,
+  setAdminSessionToken,
+  type AdminIdentity,
+} from '../lib/adminAuth';
+import {
+  auth,
+  authFetch,
+  clearCustomerSessionToken,
+  getCustomerSessionToken,
+  logOutFirebase,
+  requireAuthFetch,
+  setCustomerSessionToken,
+} from '../lib/firebase';
 import type {
   AccentKey,
   AdminMobileAlertRecord,
@@ -66,16 +80,68 @@ export const cloudApi = {
 
   auth: {
     async getSessionUser(): Promise<PublicUserSummary | null> {
-      await auth.authStateReady();
-      if (!auth.currentUser) return null;
+      if (!getCustomerSessionToken()) {
+        await auth.authStateReady();
+        if (!auth.currentUser) return null;
+      }
       const res = await authFetch('/api/me');
-      if (res.status === 401) return null;
+      if (res.status === 401) {
+        if (getCustomerSessionToken()) clearCustomerSessionToken();
+        return null;
+      }
       const data = await parseJsonOrThrow<{user: PublicUserSummary}>(res);
       return data.user;
     },
 
+    async signup(input: {
+      name: string;
+      mobile: string;
+      email: string;
+      password: string;
+    }): Promise<PublicUserSummary> {
+      const res = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      });
+      const data = await parseJsonOrThrow<{token: string; user: PublicUserSummary}>(res);
+      setCustomerSessionToken(data.token);
+      notifyUpdated();
+      return data.user;
+    },
+
+    async login(input: {email: string; password: string}): Promise<PublicUserSummary> {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      });
+      const data = await parseJsonOrThrow<{token: string; user: PublicUserSummary}>(res);
+      setCustomerSessionToken(data.token);
+      notifyUpdated();
+      return data.user;
+    },
+
+    async forgotPassword(email: string): Promise<{message: string}> {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email}),
+      });
+      return parseJsonOrThrow(res);
+    },
+
     async logout(): Promise<void> {
-      await logOutFirebase();
+      try {
+        if (getCustomerSessionToken()) {
+          await authFetch('/api/auth/logout', {method: 'POST'});
+        }
+      } catch {
+        // Ignore if session already expired
+      } finally {
+        clearCustomerSessionToken();
+      }
+      await logOutFirebase().catch(() => {});
     },
 
     async updateProfile(patch: {name?: string; mobile?: string; email?: string}): Promise<PublicUserSummary> {
@@ -181,6 +247,76 @@ export const cloudApi = {
     },
   },
 
+  adminAuth: {
+    async getStatus(): Promise<{
+      setupRequired: boolean;
+      envConfigured: boolean;
+      hasDatabaseAccount: boolean;
+    }> {
+      const res = await fetch('/api/admin-auth/status');
+      return parseJsonOrThrow(res);
+    },
+
+    async setup(input: {
+      username: string;
+      displayName: string;
+      password: string;
+    }): Promise<{token: string; expiresAt: string; admin: AdminIdentity}> {
+      const res = await fetch('/api/admin-auth/setup', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      });
+      const data = await parseJsonOrThrow<{token: string; expiresAt: string; admin: AdminIdentity}>(res);
+      setAdminSessionToken(data.token);
+      return data;
+    },
+
+    async login(input: {
+      username: string;
+      password: string;
+    }): Promise<{token: string; expiresAt: string; admin: AdminIdentity}> {
+      const res = await fetch('/api/admin-auth/login', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      });
+      const data = await parseJsonOrThrow<{token: string; expiresAt: string; admin: AdminIdentity}>(res);
+      setAdminSessionToken(data.token);
+      return data;
+    },
+
+    async logout(): Promise<void> {
+      try {
+        await adminFetch('/api/admin-auth/logout', {method: 'POST'});
+      } catch {
+        // Ignore if session already expired
+      } finally {
+        clearAdminSessionToken();
+      }
+    },
+
+    async getMe(): Promise<AdminIdentity> {
+      const res = await adminFetch('/api/admin-auth/me');
+      const data = await parseJsonOrThrow<{admin: AdminIdentity}>(res);
+      return data.admin;
+    },
+
+    async updateCredentials(input: {
+      currentPassword: string;
+      newUsername?: string;
+      displayName?: string;
+      newPassword?: string;
+    }): Promise<AdminIdentity> {
+      const res = await adminFetch('/api/admin-auth/credentials', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const data = await parseJsonOrThrow<{admin: AdminIdentity}>(res);
+      return data.admin;
+    },
+  },
+
   admin: {
     async getBootstrap(): Promise<{
       settings: SalonSettings;
@@ -194,8 +330,37 @@ export const cloudApi = {
       mobileAlerts: AdminMobileAlertRecord[];
       alertProviders: MobileAlertProviderStatus;
     }> {
-      const res = await requireAuthFetch('/api/admin/bootstrap');
+      const res = await adminFetch('/api/admin/bootstrap');
       return parseJsonOrThrow(res);
+    },
+
+    async rescheduleBooking(params: {
+      bookingId: string;
+      newDate: string;
+      newStartMinutes: number;
+    }): Promise<BookingRecord> {
+      const res = await adminFetch(
+        `/api/bookings/${encodeURIComponent(params.bookingId)}/reschedule`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            newDate: params.newDate,
+            newStartMinutes: params.newStartMinutes,
+          }),
+        }
+      );
+      const data = await parseJsonOrThrow<{booking: BookingRecord}>(res);
+      notifyUpdated();
+      return data.booking;
+    },
+
+    async cancelBooking(bookingId: string): Promise<BookingRecord> {
+      const res = await adminFetch(`/api/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+        method: 'POST',
+      });
+      const data = await parseJsonOrThrow<{booking: BookingRecord}>(res);
+      notifyUpdated();
+      return data.booking;
     },
 
     async addWalkIn(input: {
@@ -206,7 +371,7 @@ export const cloudApi = {
       startMinutes: number;
       paymentMethod: PaymentMethod;
     }): Promise<BookingRecord> {
-      const res = await requireAuthFetch('/api/admin/walk-in', {
+      const res = await adminFetch('/api/admin/walk-in', {
         method: 'POST',
         body: JSON.stringify(input),
       });
@@ -220,7 +385,7 @@ export const cloudApi = {
       status: BookingStatus,
       rejectionReason?: string
     ): Promise<BookingRecord> {
-      const res = await requireAuthFetch(
+      const res = await adminFetch(
         `/api/admin/bookings/${encodeURIComponent(bookingId)}/status`,
         {
           method: 'POST',
@@ -233,7 +398,7 @@ export const cloudApi = {
     },
 
     async updatePaymentStatus(bookingId: string, paymentStatus: PaymentStatus): Promise<BookingRecord> {
-      const res = await requireAuthFetch(
+      const res = await adminFetch(
         `/api/admin/bookings/${encodeURIComponent(bookingId)}/payment`,
         {
           method: 'POST',
@@ -246,7 +411,7 @@ export const cloudApi = {
     },
 
     async saveService(service: Omit<ServiceItem, 'id'> & {id?: string}): Promise<ServiceItem> {
-      const res = await requireAuthFetch('/api/admin/services', {
+      const res = await adminFetch('/api/admin/services', {
         method: 'POST',
         body: JSON.stringify(service),
       });
@@ -256,7 +421,7 @@ export const cloudApi = {
     },
 
     async deleteService(id: string): Promise<void> {
-      const res = await requireAuthFetch(`/api/admin/services/${encodeURIComponent(id)}`, {
+      const res = await adminFetch(`/api/admin/services/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       await parseJsonOrThrow(res);
@@ -264,7 +429,7 @@ export const cloudApi = {
     },
 
     async saveOffer(offer: Omit<OfferItem, 'id'> & {id?: string}): Promise<OfferItem> {
-      const res = await requireAuthFetch('/api/admin/offers', {
+      const res = await adminFetch('/api/admin/offers', {
         method: 'POST',
         body: JSON.stringify(offer),
       });
@@ -274,7 +439,7 @@ export const cloudApi = {
     },
 
     async deleteOffer(id: string): Promise<void> {
-      const res = await requireAuthFetch(`/api/admin/offers/${encodeURIComponent(id)}`, {
+      const res = await adminFetch(`/api/admin/offers/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       await parseJsonOrThrow(res);
@@ -282,7 +447,7 @@ export const cloudApi = {
     },
 
     async addHoliday(date: string, reason: string): Promise<HolidayItem> {
-      const res = await requireAuthFetch('/api/admin/holidays', {
+      const res = await adminFetch('/api/admin/holidays', {
         method: 'POST',
         body: JSON.stringify({date, reason}),
       });
@@ -292,7 +457,7 @@ export const cloudApi = {
     },
 
     async removeHoliday(id: string): Promise<void> {
-      const res = await requireAuthFetch(`/api/admin/holidays/${encodeURIComponent(id)}`, {
+      const res = await adminFetch(`/api/admin/holidays/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       await parseJsonOrThrow(res);
@@ -300,7 +465,7 @@ export const cloudApi = {
     },
 
     async addBlockedTime(input: Omit<BlockedTimeItem, 'id'>): Promise<BlockedTimeItem> {
-      const res = await requireAuthFetch('/api/admin/blocked-times', {
+      const res = await adminFetch('/api/admin/blocked-times', {
         method: 'POST',
         body: JSON.stringify(input),
       });
@@ -310,7 +475,7 @@ export const cloudApi = {
     },
 
     async removeBlockedTime(id: string): Promise<void> {
-      const res = await requireAuthFetch(`/api/admin/blocked-times/${encodeURIComponent(id)}`, {
+      const res = await adminFetch(`/api/admin/blocked-times/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       await parseJsonOrThrow(res);
@@ -318,7 +483,7 @@ export const cloudApi = {
     },
 
     async saveGalleryItem(item: Omit<GalleryItem, 'id' | 'createdAt'> & {id?: string}): Promise<GalleryItem> {
-      const res = await requireAuthFetch('/api/admin/gallery', {
+      const res = await adminFetch('/api/admin/gallery', {
         method: 'POST',
         body: JSON.stringify(item),
       });
@@ -328,7 +493,7 @@ export const cloudApi = {
     },
 
     async deleteGalleryItem(id: string): Promise<void> {
-      const res = await requireAuthFetch(`/api/admin/gallery/${encodeURIComponent(id)}`, {
+      const res = await adminFetch(`/api/admin/gallery/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       await parseJsonOrThrow(res);
@@ -336,7 +501,7 @@ export const cloudApi = {
     },
 
     async updateSettings(patch: Partial<SalonSettings>): Promise<SalonSettings> {
-      const res = await requireAuthFetch('/api/admin/settings', {
+      const res = await adminFetch('/api/admin/settings', {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
@@ -349,7 +514,7 @@ export const cloudApi = {
       results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
       providers: MobileAlertProviderStatus;
     }> {
-      const res = await requireAuthFetch('/api/admin/alerts/test', {method: 'POST'});
+      const res = await adminFetch('/api/admin/alerts/test', {method: 'POST'});
       const data = await parseJsonOrThrow<{
         results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
         providers: MobileAlertProviderStatus;
@@ -359,7 +524,7 @@ export const cloudApi = {
     },
 
     async exportSnapshot(): Promise<SalonDatabaseSnapshot> {
-      const res = await requireAuthFetch('/api/admin/export-snapshot');
+      const res = await adminFetch('/api/admin/export-snapshot');
       return parseJsonOrThrow(res);
     },
   },

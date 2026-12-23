@@ -1,11 +1,18 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {FileSpreadsheet, Lock, Plus} from 'lucide-react';
+import {FileSpreadsheet, LogOut, Plus} from 'lucide-react';
 import {Modal} from '../components/Modal';
 import {useApp} from '../context/AppContext';
+import {
+  clearAdminSessionToken,
+  getAdminSessionToken,
+  type AdminIdentity,
+} from '../lib/adminAuth';
 import {downloadSalonExcelBackup} from '../lib/excelExport';
 import {
   buildSlotsForDate,
   formatCurrency,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
   getNowIST,
 } from '../lib/time';
 import {cloudApi} from '../repositories/cloudApiRepo';
@@ -23,13 +30,22 @@ import type {
 } from '../types/salon';
 import {AdminAppointmentsTab} from './admin/AdminAppointmentsTab';
 import {AdminCatalogTab} from './admin/AdminCatalogTab';
+import {AdminLoginView} from './admin/AdminLoginView';
 import {AdminRecordsGalleryTab} from './admin/AdminRecordsGalleryTab';
+import {AdminSecurityTab} from './admin/AdminSecurityTab';
 import {AdminSettingsTab} from './admin/AdminSettingsTab';
 
-type AdminTab = 'appointments' | 'catalog' | 'settings' | 'records';
+type AdminTab = 'appointments' | 'catalog' | 'settings' | 'records' | 'security';
 
 export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
-  const {user, settings, toast, refreshAll, dbTick} = useApp();
+  const {settings, toast, refreshAll, dbTick} = useApp();
+
+  // Standalone Admin Username/Password auth state
+  const [authChecking, setAuthChecking] = useState(true);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [envConfigured, setEnvConfigured] = useState(false);
+  const [adminIdentity, setAdminIdentity] = useState<AdminIdentity | null>(null);
+
   const [tab, setTab] = useState<AdminTab>('appointments');
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
@@ -58,7 +74,40 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
   const [wiMethod, setWiMethod] = useState<PaymentMethod>('cash');
   const [wiSaving, setWiSaving] = useState(false);
 
+  // Always require explicit Admin username & password session token (`adm_...`) on entry
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const status = await cloudApi.adminAuth.getStatus();
+        if (!active) return;
+        setSetupRequired(status.setupRequired);
+        setEnvConfigured(status.envConfigured);
+
+        if (getAdminSessionToken()) {
+          try {
+            const me = await cloudApi.adminAuth.getMe();
+            if (active) setAdminIdentity(me);
+          } catch {
+            clearAdminSessionToken();
+            if (active) setAdminIdentity(null);
+          }
+        } else if (active) {
+          setAdminIdentity(null);
+        }
+      } catch {
+        if (active) toast('Could not verify Admin login status.', 'error');
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [toast]);
+
   const loadAdminData = useCallback(async () => {
+    if (!adminIdentity) return;
     setLoading(true);
     try {
       const data = await cloudApi.admin.getBootstrap();
@@ -81,18 +130,23 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
       if (!wiServiceId && data.services.length) {
         setWiServiceId(data.services[0].id);
       }
-    } catch {
-      toast('Could not load admin data.', 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load admin data.';
+      toast(msg, 'error');
+      if (/sign-in|expired|required/i.test(msg)) {
+        clearAdminSessionToken();
+        setAdminIdentity(null);
+      }
     } finally {
       setLoading(false);
     }
-  }, [toast, wiServiceId]);
+  }, [adminIdentity, toast, wiServiceId]);
 
   useEffect(() => {
-    if (user?.role === 'admin') {
+    if (adminIdentity) {
       loadAdminData();
     }
-  }, [user?.role, dbTick, loadAdminData]);
+  }, [adminIdentity, dbTick, loadAdminData]);
 
   const today = getNowIST().date;
   const kpis = useMemo(() => {
@@ -160,27 +214,34 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
     }
   };
 
-  // Strict Admin guard
-  if (!user || user.role !== 'admin') {
+  const handleAdminLogout = async () => {
+    await cloudApi.adminAuth.logout();
+    setAdminIdentity(null);
+    setBookings([]);
+    toast('Admin Portal locked.', 'info');
+  };
+
+  if (authChecking) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16 text-center space-y-5">
-        <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mx-auto">
-          <Lock className="w-6 h-6" />
-        </div>
-        <h1 className="text-2xl font-bold text-ink">Admin Access Only</h1>
-        <p className="text-sm text-ink-muted leading-relaxed">
-          The {settings?.brandName || 'Atul Salon'} Admin Portal is reserved for owner{' '}
-          {settings?.ownerName || 'Atul Tathe'}. Sign in with the Admin account to manage bookings,
-          services, UPI settings, and Excel backups.
-        </p>
-        <button
-          type="button"
-          onClick={() => navigate('/login?next=/admin')}
-          className="btn-primary px-6 py-3 text-sm min-h-[44px]"
-        >
-          Sign In with Google (Admin)
-        </button>
+      <div className="max-w-md mx-auto px-4 py-16 text-center text-xs text-ink-muted">
+        Opening Admin Portal…
       </div>
+    );
+  }
+
+  if (!adminIdentity) {
+    return (
+      <AdminLoginView
+        brandName={settings?.brandName || 'Atul Salon'}
+        setupRequired={setupRequired}
+        envConfigured={envConfigured}
+        onAuthenticated={(identity) => {
+          setSetupRequired(false);
+          setAdminIdentity(identity);
+        }}
+        onNavigateHome={() => navigate('/')}
+        toast={toast}
+      />
     );
   }
 
@@ -188,22 +249,23 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
 
   return (
     <div className="max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-10 space-y-6">
-      {/* Admin Header matching screen_48672749.png */}
+      {/* Embedded Admin Portal Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl md:text-4xl font-bold text-ink">Admin Portal</h1>
           <p className="text-xs md:text-sm text-ink-muted mt-1">
-            {settings.brandName} · Owner: {settings.ownerName} · Asia/Kolkata (IST)
+            {settings.brandName} · Signed in as{' '}
+            <span className="font-mono-num text-ink">{adminIdentity.username}</span> · Asia/Kolkata (IST)
           </p>
         </div>
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={handleExcelDownload}
-            className="btn-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs md:text-sm min-h-[42px] whitespace-nowrap"
+            className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4 text-[var(--status-success)]" />
-            <span>Download Excel Backup</span>
+            <span>Excel Backup</span>
           </button>
           <button
             type="button"
@@ -212,10 +274,18 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
               setWiStartMin(null);
               setWalkInOpen(true);
             }}
-            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs md:text-sm min-h-[42px] whitespace-nowrap"
+            className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Walk-In</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleAdminLogout}
+            className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap text-[var(--status-danger)]"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Lock Portal</span>
           </button>
         </div>
       </div>
@@ -248,13 +318,14 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
         </div>
       </div>
 
-      {/* Navigation Tabs matching screen_48672749.png */}
+      {/* Horizontal Navigation Tabs inside the Website */}
       <div className="flex flex-wrap gap-2 pb-4 border-b border-token" role="tablist">
         {[
           {key: 'appointments' as const, label: 'Appointments'},
           {key: 'catalog' as const, label: 'Services & Offers'},
-          {key: 'settings' as const, label: 'Hours, UPI & Rules'},
+          {key: 'settings' as const, label: 'Hours, UPI & Alerts'},
           {key: 'records' as const, label: 'Customers, Payments & Gallery'},
+          {key: 'security' as const, label: 'Security & White-Label'},
         ].map((item) => (
           <button
             key={item.key}
@@ -321,6 +392,14 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
               onRefresh={refreshAll}
             />
           )}
+          {tab === 'security' && (
+            <AdminSecurityTab
+              brandName={settings.brandName}
+              adminIdentity={adminIdentity}
+              onIdentityUpdated={setAdminIdentity}
+              toast={toast}
+            />
+          )}
         </>
       )}
 
@@ -378,6 +457,14 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
           </div>
           <div className="space-y-1.5">
             <div className="text-xs font-semibold text-ink">Free time slots (IST)</div>
+            {(() => {
+              const brk = getLunchBreakInfo(settings);
+              return brk.enabled ? (
+                <p className="text-[11px] text-ink-muted">
+                  {formatTimeRangeHHMM(brk.startTime, brk.endTime)} is reserved for {brk.label}.
+                </p>
+              ) : null;
+            })()}
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
               {wiSlots.map((slot) => (
                 <button

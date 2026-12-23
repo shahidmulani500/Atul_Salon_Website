@@ -31,7 +31,8 @@ const VALID_ROUTES: AppRoute[] = [
 
 function parseLocation(): {route: AppRoute; search: URLSearchParams} {
   const rawPath = window.location.pathname.replace(/\/+$/, '') || '/';
-  const route = VALID_ROUTES.includes(rawPath as AppRoute) ? (rawPath as AppRoute) : '/';
+  const normalized = rawPath === '/admin/login' ? '/admin' : rawPath;
+  const route = VALID_ROUTES.includes(normalized as AppRoute) ? (normalized as AppRoute) : '/';
   const search = new URLSearchParams(window.location.search);
   return {route, search};
 }

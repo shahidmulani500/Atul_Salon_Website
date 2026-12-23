@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {Bell, LogOut, Monitor, Moon, Palette, ShieldCheck, Sun} from 'lucide-react';
 import {PWAInstallButton} from '../components/PWAControls';
 import {ACCENT_OPTIONS, useApp} from '../context/AppContext';
+import {formatFirebaseAuthError, resetPasswordWithEmail} from '../lib/firebase';
 import {cloudApi} from '../repositories/cloudApiRepo';
 import type {ThemeMode} from '../types/salon';
 
@@ -252,16 +253,36 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
         <div className="card-surface p-5 md:p-6 space-y-4">
           <h2 className="font-sans text-base font-bold text-ink">Sign-In Security</h2>
           <p className="text-xs text-ink-muted leading-relaxed">
-            Your account uses verified Google sign-in. Passwords and two-factor authentication are managed directly inside your Google account settings.
+            If you signed up with email and password, send yourself a reset link anytime. If you use Google sign-in, manage security inside your Google account.
           </p>
-          <a
-            href="https://myaccount.google.com/security"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-secondary inline-flex items-center justify-center w-full py-2.5 text-sm min-h-[42px]"
-          >
-            Open Google Account Security
-          </a>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!user.email) {
+                  toast('Add an email address to your profile first.', 'error');
+                  return;
+                }
+                try {
+                  await resetPasswordWithEmail(user.email);
+                  toast(`Password reset link sent to ${user.email}.`);
+                } catch (err) {
+                  toast(formatFirebaseAuthError(err), 'error');
+                }
+              }}
+              className="btn-primary w-full py-2.5 text-sm min-h-[42px]"
+            >
+              Send Password Reset Email
+            </button>
+            <a
+              href="https://myaccount.google.com/security"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary inline-flex items-center justify-center w-full py-2.5 text-sm min-h-[42px]"
+            >
+              Open Google Account Security
+            </a>
+          </div>
         </div>
       </div>
     </div>

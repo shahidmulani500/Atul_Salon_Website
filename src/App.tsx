@@ -23,9 +23,13 @@ const AppContent: React.FC = () => {
   if (booting) {
     return (
       <div className="min-h-dvh bg-ground flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-accent font-display font-bold text-lg flex items-center justify-center mx-auto">
-            AS
+        <div className="text-center space-y-3">
+          <div className="w-14 h-14 rounded-2xl bg-white border border-token p-1 flex items-center justify-center mx-auto shadow-sm overflow-hidden">
+            <img
+              src="/assets/aistudio/barber_8d27f3a7.jpeg"
+              alt="Atul Salon logo"
+              className="w-full h-full object-contain"
+            />
           </div>
           <p className="text-xs text-ink-muted font-medium">Loading Atul Salon…</p>
         </div>
@@ -77,7 +81,7 @@ const AppContent: React.FC = () => {
   return (
     <AppShell route={route} navigate={navigate}>
       {view}
-      {route !== '/admin' && <Footer navigate={navigate} />}
+      <Footer route={route} navigate={navigate} />
       <OfflineIndicator />
     </AppShell>
   );

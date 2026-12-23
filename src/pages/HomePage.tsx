@@ -5,6 +5,7 @@ import {useApp} from '../context/AppContext';
 import {
   formatCurrency,
   formatTimeRangeHHMM,
+  getLunchBreakInfo,
   isSalonOpenNow,
 } from '../lib/time';
 
@@ -14,6 +15,7 @@ export const HomePage: React.FC<{navigate: (to: string) => void}> = ({navigate})
   if (!settings) return null;
 
   const openInfo = isSalonOpenNow(settings, holidays);
+  const lunchBreak = getLunchBreakInfo(settings);
   const featuredOffer = offers.find((o) => o.active);
   const offerService = featuredOffer
     ? services.find((s) => s.id === featuredOffer.applicableServiceId)
@@ -117,6 +119,15 @@ export const HomePage: React.FC<{navigate: (to: string) => void}> = ({navigate})
                     </div>
                   </div>
                 </div>
+
+                {lunchBreak.enabled && (
+                  <div className="bg-surface border border-dashed border-token rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-ink-muted">{lunchBreak.label}</span>
+                    <span className="font-mono-num font-semibold text-accent whitespace-nowrap">
+                      {formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)}
+                    </span>
+                  </div>
+                )}
 
                 <div className="bg-surface border border-token rounded-xl p-3.5 flex items-start gap-2.5">
                   <MapPin className="w-4 h-4 text-accent shrink-0 mt-0.5" />
@@ -307,6 +318,14 @@ export const HomePage: React.FC<{navigate: (to: string) => void}> = ({navigate})
               <span className="font-mono-num text-ink">
                 {formatTimeRangeHHMM(settings.weekendHours.openTime, settings.weekendHours.closeTime)}
               </span>
+              {lunchBreak.enabled && (
+                <>
+                  {' '}· {lunchBreak.label}:{' '}
+                  <span className="font-mono-num text-ink">
+                    {formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)}
+                  </span>
+                </>
+              )}
               .
             </p>
           </div>

@@ -9,6 +9,8 @@ import {
   formatCurrency,
   formatDateReadable,
   formatMinutesTo12h,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
   getNowIST,
 } from '../lib/time';
 import {cloudApi} from '../repositories/cloudApiRepo';
@@ -383,6 +385,14 @@ export const MyBookingsPage: React.FC<{navigate: (to: string) => void}> = ({navi
 
             <div className="space-y-2">
               <div className="text-xs font-semibold text-ink">Available free slots (IST)</div>
+              {(() => {
+                const brk = getLunchBreakInfo(settings);
+                return brk.enabled ? (
+                  <p className="text-[11px] text-ink-muted">
+                    {formatTimeRangeHHMM(brk.startTime, brk.endTime)} is reserved for {brk.label}.
+                  </p>
+                ) : null;
+              })()}
               {rescheduleSlots.length === 0 ? (
                 <p className="text-xs text-ink-muted py-4 text-center bg-elevated rounded-xl">
                   No free slots for this date. Try another day.

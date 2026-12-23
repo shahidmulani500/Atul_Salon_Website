@@ -19,6 +19,10 @@ export const salonSettings = pgTable('salon_settings', {
   weekdayClose: text('weekday_close').notNull().default('22:00'),
   weekendOpen: text('weekend_open').notNull().default('09:00'),
   weekendClose: text('weekend_close').notNull().default('22:30'),
+  lunchBreakEnabled: boolean('lunch_break_enabled').notNull().default(true),
+  lunchBreakStart: text('lunch_break_start').notNull().default('14:00'),
+  lunchBreakEnd: text('lunch_break_end').notNull().default('17:00'),
+  lunchBreakLabel: text('lunch_break_label').notNull().default('Lunch & Rest Time'),
   slotIntervalMinutes: integer('slot_interval_minutes').notNull().default(15),
   cancellationNoticeHours: integer('cancellation_notice_hours').notNull().default(2),
   upiId: text('upi_id').notNull().default(''),
@@ -35,6 +39,7 @@ export const users = pgTable('users', {
   firstName: text('first_name').notNull(),
   mobile: text('mobile').notNull().default(''),
   email: text('email').notNull(),
+  passwordHash: text('password_hash'), // nullable for Google-only accounts; scrypt$<salt>$<hash> for email signup
   role: text('role').notNull().default('customer'), // 'customer' | 'admin'
   themePreference: text('theme_preference').notNull().default('light'),
   accentPreference: text('accent_preference').notNull().default('gold'),
@@ -142,5 +147,34 @@ export const adminMobileAlerts = pgTable('admin_mobile_alerts', {
   providerMessageId: text('provider_message_id'),
   messageBody: text('message_body').notNull(),
   errorDetail: text('error_detail'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const adminAccounts = pgTable('admin_accounts', {
+  id: serial('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull().default('Salon Owner'),
+  passwordHash: text('password_hash').notNull(), // scrypt$<saltHex>$<hashHex>
+  role: text('role').notNull().default('admin'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const adminSessions = pgTable('admin_sessions', {
+  tokenHash: text('token_hash').primaryKey(), // SHA-256 hex of opaque Bearer token
+  adminAccountId: integer('admin_account_id').references(() => adminAccounts.id, {onDelete: 'cascade'}),
+  username: text('username').notNull(),
+  displayName: text('display_name').notNull(),
+  source: text('source').notNull().default('database'), // 'database' | 'env'
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const customerSessions = pgTable('customer_sessions', {
+  tokenHash: text('token_hash').primaryKey(), // SHA-256 hex of opaque usr_ Bearer token
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id, {onDelete: 'cascade'}),
+  expiresAt: timestamp('expires_at').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });

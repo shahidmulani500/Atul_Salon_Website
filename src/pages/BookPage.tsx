@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {
   Check,
   CheckCircle2,
+  Coffee,
   Copy,
   ExternalLink,
   Info,
@@ -18,6 +19,8 @@ import {
   formatDateLong,
   formatDateShortChip,
   formatMinutesTo12h,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
   getNowIST,
 } from '../lib/time';
 import {buildUpiPaymentUri, generateUpiQrDataUrl, isValidUpiId} from '../lib/upi';
@@ -198,7 +201,20 @@ export const BookPage: React.FC<{
 
   const slotResult = useMemo(() => {
     if (!settings || !selectedService) {
-      return {holiday: undefined, openMin: 540, closeMin: 1320, slots: []};
+      return {
+        holiday: undefined,
+        openMin: 540,
+        closeMin: 1320,
+        lunchBreak: {
+          enabled: true,
+          startTime: '14:00',
+          endTime: '17:00',
+          startMinutes: 840,
+          endMinutes: 1020,
+          label: 'Lunch & Rest Time',
+        },
+        slots: [],
+      };
     }
     return buildSlotsForDate({
       date: selectedDate,
@@ -211,8 +227,15 @@ export const BookPage: React.FC<{
     });
   }, [settings, selectedService, selectedDate, slotBoardBookings, holidays, blockedTimes, user?.id]);
 
-  // Visible slots (hide past slots only if everything earlier, keep clean board)
+  // Split slots cleanly around Lunch & Rest Time (default 2:00 PM – 5:00 PM)
   const visibleSlots = slotResult.slots;
+  const activeBreak = settings ? getLunchBreakInfo(settings) : slotResult.lunchBreak;
+  const morningSlots = activeBreak.enabled
+    ? visibleSlots.filter((s) => s.startMinutes < activeBreak.startMinutes)
+    : visibleSlots;
+  const eveningSlots = activeBreak.enabled
+    ? visibleSlots.filter((s) => s.startMinutes >= activeBreak.endMinutes)
+    : [];
   const freeCount = visibleSlots.filter((s) => s.state === 'free').length;
 
   const handleApplyOffer = async () => {
@@ -516,56 +539,111 @@ export const BookPage: React.FC<{
                 <p className="text-sm text-ink-muted">No time slots available on this date.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                {visibleSlots.map((slot) => {
-                  const isSelected = selectedStartMin === slot.startMinutes;
-                  const disabled = slot.state !== 'free';
+              <div className="space-y-5">
+                {(() => {
+                  const renderSlotGrid = (group: typeof visibleSlots) => (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                      {group.map((slot) => {
+                        const isSelected = selectedStartMin === slot.startMinutes;
+                        const disabled = slot.state !== 'free';
 
-                  let toneClass =
-                    'bg-surface border-token text-ink hover:border-accent hover:bg-accent-soft';
-                  let statusLabel = 'Free';
+                        let toneClass =
+                          'bg-surface border-token text-ink hover:border-accent hover:bg-accent-soft';
+                        let statusLabel = 'Free';
 
-                  if (isSelected) {
-                    toneClass = 'bg-accent border-transparent shadow-sm';
-                    statusLabel = 'Selected';
-                  } else if (slot.state === 'pending') {
-                    toneClass = 'status-warn border-transparent opacity-90 cursor-not-allowed';
-                    statusLabel = slot.occupantFirstName
-                      ? `Pending · ${slot.occupantFirstName}`
-                      : 'Pending';
-                  } else if (slot.state === 'booked') {
-                    toneClass = 'status-danger border-transparent opacity-85 cursor-not-allowed';
-                    statusLabel = slot.occupantFirstName
-                      ? `Booked · ${slot.occupantFirstName}`
-                      : 'Booked';
-                  } else if (slot.state === 'blocked') {
-                    toneClass = 'bg-elevated border-token text-ink-muted opacity-75 cursor-not-allowed';
-                    statusLabel = 'Blocked';
-                  } else if (slot.state === 'past') {
-                    toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
-                    statusLabel = 'Past';
-                  } else if (slot.state === 'exceeds_close') {
-                    toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
-                    statusLabel = 'Past closing';
+                        if (isSelected) {
+                          toneClass = 'bg-accent border-transparent shadow-sm';
+                          statusLabel = 'Selected';
+                        } else if (slot.state === 'pending') {
+                          toneClass = 'status-warn border-transparent opacity-90 cursor-not-allowed';
+                          statusLabel = slot.occupantFirstName
+                            ? `Pending · ${slot.occupantFirstName}`
+                            : 'Pending';
+                        } else if (slot.state === 'booked') {
+                          toneClass = 'status-danger border-transparent opacity-85 cursor-not-allowed';
+                          statusLabel = slot.occupantFirstName
+                            ? `Booked · ${slot.occupantFirstName}`
+                            : 'Booked';
+                        } else if (slot.state === 'blocked') {
+                          toneClass = 'bg-elevated border-token text-ink-muted opacity-75 cursor-not-allowed';
+                          statusLabel = slot.reason || 'Blocked';
+                        } else if (slot.state === 'past') {
+                          toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
+                          statusLabel = 'Past';
+                        } else if (slot.state === 'exceeds_close') {
+                          toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
+                          statusLabel = 'Past closing';
+                        }
+
+                        return (
+                          <button
+                            key={slot.startMinutes}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => setSelectedStartMin(slot.startMinutes)}
+                            className={`rounded-xl border px-3 py-2.5 text-left transition-all min-h-[58px] flex flex-col justify-center ${toneClass}`}
+                          >
+                            <span className="font-mono-num text-[13px] font-bold leading-tight">
+                              {slot.label}
+                            </span>
+                            <span className="text-[11px] leading-tight mt-0.5 truncate opacity-90">
+                              {statusLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+
+                  if (!activeBreak.enabled) {
+                    return renderSlotGrid(visibleSlots);
                   }
 
                   return (
-                    <button
-                      key={slot.startMinutes}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => setSelectedStartMin(slot.startMinutes)}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition-all min-h-[58px] flex flex-col justify-center ${toneClass}`}
-                    >
-                      <span className="font-mono-num text-[13px] font-bold leading-tight">
-                        {slot.label}
-                      </span>
-                      <span className="text-[11px] leading-tight mt-0.5 truncate opacity-90">
-                        {statusLabel}
-                      </span>
-                    </button>
+                    <>
+                      {morningSlots.length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ink-muted">
+                            <span>Morning Session</span>
+                            <span className="font-mono-num">
+                              {formatMinutesTo12h(slotResult.openMin)} – {formatMinutesTo12h(activeBreak.startMinutes)}
+                            </span>
+                          </div>
+                          {renderSlotGrid(morningSlots)}
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-dashed border-token bg-elevated/70 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                            <Coffee className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-ink">{activeBreak.label}</div>
+                            <div className="text-[11px] text-ink-muted">
+                              Salon break — bookings pause and resume after rest time.
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-xs font-semibold text-accent whitespace-nowrap pl-10 sm:pl-0">
+                          {formatTimeRangeHHMM(activeBreak.startTime, activeBreak.endTime)}
+                        </span>
+                      </div>
+
+                      {eveningSlots.length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ink-muted">
+                            <span>Evening Session</span>
+                            <span className="font-mono-num">
+                              {formatMinutesTo12h(activeBreak.endMinutes)} – {formatMinutesTo12h(slotResult.closeMin)}
+                            </span>
+                          </div>
+                          {renderSlotGrid(eveningSlots)}
+                        </div>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </div>
             )}
 

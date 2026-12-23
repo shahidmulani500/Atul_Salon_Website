@@ -127,6 +127,33 @@ export function getHoursForDate(dateStr: string, settings: SalonSettings): {open
   };
 }
 
+export interface ResolvedLunchBreak {
+  enabled: boolean;
+  startTime: string;
+  endTime: string;
+  startMinutes: number;
+  endMinutes: number;
+  label: string;
+}
+
+export function getLunchBreakInfo(settings: SalonSettings): ResolvedLunchBreak {
+  const raw = settings.lunchBreak;
+  const enabled = raw?.enabled ?? true;
+  const startTime = raw?.startTime && /^\d{2}:\d{2}$/.test(raw.startTime) ? raw.startTime : '14:00';
+  const endTime = raw?.endTime && /^\d{2}:\d{2}$/.test(raw.endTime) ? raw.endTime : '17:00';
+  const startMinutes = parseTimeHHMM(startTime);
+  const endMinutes = parseTimeHHMM(endTime);
+  const label = raw?.label?.trim() || 'Lunch & Rest Time';
+  return {
+    enabled: enabled && endMinutes > startMinutes,
+    startTime,
+    endTime,
+    startMinutes,
+    endMinutes,
+    label,
+  };
+}
+
 export function isSalonOpenNow(settings: SalonSettings, holidays: HolidayItem[]): {open: boolean; label: string} {
   const now = getNowIST();
   const holiday = holidays.find((h) => h.date === now.date);
@@ -134,6 +161,10 @@ export function isSalonOpenNow(settings: SalonSettings, holidays: HolidayItem[])
     return {open: false, label: `Closed · ${holiday.reason}`};
   }
   const {openMin, closeMin} = getHoursForDate(now.date, settings);
+  const lunchBreak = getLunchBreakInfo(settings);
+  if (lunchBreak.enabled && now.minutes >= lunchBreak.startMinutes && now.minutes < lunchBreak.endMinutes) {
+    return {open: false, label: `${lunchBreak.label} · Opens ${formatMinutesTo12h(lunchBreak.endMinutes)}`};
+  }
   if (now.minutes >= openMin && now.minutes < closeMin) {
     return {open: true, label: `Open until ${formatMinutesTo12h(closeMin)}`};
   }
@@ -166,6 +197,7 @@ export function buildSlotsForDate(params: {
   holiday?: HolidayItem;
   openMin: number;
   closeMin: number;
+  lunchBreak: ResolvedLunchBreak;
   slots: TimeSlotOption[];
 } {
   const {
@@ -181,9 +213,10 @@ export function buildSlotsForDate(params: {
   } = params;
 
   const {openMin, closeMin} = getHoursForDate(date, settings);
+  const lunchBreak = getLunchBreakInfo(settings);
   const holiday = holidays.find((h) => h.date === date);
   if (holiday) {
-    return {holiday, openMin, closeMin, slots: []};
+    return {holiday, openMin, closeMin, lunchBreak, slots: []};
   }
 
   const now = getNowIST();
@@ -205,6 +238,17 @@ export function buildSlotsForDate(params: {
 
   for (let start = openMin; start < closeMin; start += interval) {
     const end = start + durationMinutes;
+
+    // Remove Lunch & Rest Time slots completely and prevent morning slots from running into the break.
+    if (lunchBreak.enabled) {
+      if (start >= lunchBreak.startMinutes && start < lunchBreak.endMinutes) {
+        continue;
+      }
+      if (rangesOverlap(start, end, lunchBreak.startMinutes, lunchBreak.endMinutes)) {
+        continue;
+      }
+    }
+
     const label = formatMinutesTo12h(start);
     const endLabel = formatMinutesTo12h(end);
 
@@ -271,7 +315,7 @@ export function buildSlotsForDate(params: {
     });
   }
 
-  return {openMin, closeMin, slots};
+  return {openMin, closeMin, lunchBreak, slots};
 }
 
 /** Returns true if booking is outside the minimum cancellation notice window (in IST) */

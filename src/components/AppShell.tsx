@@ -22,8 +22,9 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
   navigate,
   children,
 }) => {
-  const {user, unreadCount, resolvedDark, setTheme} = useApp();
+  const {user, settings, unreadCount, resolvedDark, setTheme} = useApp();
   const isAdmin = user?.role === 'admin';
+  const brandName = settings?.brandName || 'Atul Salon';
 
   const desktopLinks: Array<{label: string; path: AppRoute; match: AppRoute[]}> = [
     {label: 'Home', path: '/', match: ['/']},
@@ -76,14 +77,15 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
             onClick={() => navigate('/')}
             className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 group focus-visible:rounded-lg"
           >
-            <span
-              className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-accent flex items-center justify-center font-display text-sm md:text-base font-bold shrink-0"
-              aria-hidden="true"
-            >
-              AS
+            <span className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white border border-token p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
+              <img
+                src="/assets/aistudio/barber_8d27f3a7.jpeg"
+                alt={`${brandName} logo`}
+                className="w-full h-full object-contain"
+              />
             </span>
             <span className="font-display text-lg md:text-xl font-bold tracking-tight text-ink">
-              Atul Salon
+              {brandName}
             </span>
           </button>
 
@@ -146,13 +148,22 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
                 {user.firstName}
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="btn-primary px-4 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
-              >
-                Login
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('/signup')}
+                  className="hidden sm:inline-flex btn-secondary px-3.5 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
+                >
+                  Sign Up
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/login')}
+                  className="btn-primary px-4 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
+                >
+                  Login
+                </button>
+              </div>
             )}
           </div>
         </div>

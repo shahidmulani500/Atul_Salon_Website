@@ -1,6 +1,6 @@
 import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
 import {onAuthStateChanged} from 'firebase/auth';
-import {auth} from '../lib/firebase';
+import {auth, hasCustomerOrFirebaseAuth} from '../lib/firebase';
 import {cloudApi} from '../repositories/cloudApiRepo';
 import type {
   AccentKey,
@@ -120,7 +120,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
       setHolidays(pub.holidays);
       setGallery(pub.gallery);
 
-      if (auth.currentUser) {
+      if (hasCustomerOrFirebaseAuth()) {
         const u = await cloudApi.auth.getSessionUser();
         setUser(u);
         if (u) {
@@ -172,7 +172,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     (mode: ThemeMode) => {
       setThemeState(mode);
       localStorage.setItem('atul_salon_theme', mode);
-      if (auth.currentUser) {
+      if (hasCustomerOrFirebaseAuth()) {
         cloudApi.auth.updatePreferences({themePreference: mode}).catch(() => {});
       }
     },
@@ -183,7 +183,7 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     (next: AccentKey) => {
       setAccentState(next);
       localStorage.setItem('atul_salon_accent', next);
-      if (auth.currentUser) {
+      if (hasCustomerOrFirebaseAuth()) {
         cloudApi.auth.updatePreferences({accentPreference: next}).catch(() => {});
       }
     },

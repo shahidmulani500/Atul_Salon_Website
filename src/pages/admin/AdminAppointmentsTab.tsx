@@ -6,6 +6,8 @@ import {
   formatCurrency,
   formatDateReadable,
   formatMinutesTo12h,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
   getNowIST,
 } from '../../lib/time';
 import {cloudApi} from '../../repositories/cloudApiRepo';
@@ -421,6 +423,14 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                 ))}
               </select>
             </div>
+            {(() => {
+              const brk = getLunchBreakInfo(settings);
+              return brk.enabled ? (
+                <p className="text-[11px] text-ink-muted">
+                  {formatTimeRangeHHMM(brk.startTime, brk.endTime)} is reserved for {brk.label}.
+                </p>
+              ) : null;
+            })()}
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
               {rescheduleSlots.map((slot) => (
                 <button
@@ -449,7 +459,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                   await runAction(
                     rescheduleTarget.id,
                     () =>
-                      cloudApi.bookings.reschedule({
+                      cloudApi.admin.rescheduleBooking({
                         bookingId: rescheduleTarget.id,
                         newDate,
                         newStartMinutes: newStartMin,

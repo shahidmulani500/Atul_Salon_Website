@@ -1,5 +1,15 @@
-import React, {useState} from 'react';
-import {Pencil, Plus, Trash2} from 'lucide-react';
+import React, {useMemo, useState} from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Eye,
+  EyeOff,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import {Modal} from '../../components/Modal';
 import {formatCurrency} from '../../lib/time';
 import {cloudApi} from '../../repositories/cloudApiRepo';
@@ -22,6 +32,11 @@ export const AdminCatalogTab: React.FC<Props> = ({
   toast,
   onRefresh,
 }) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'All' | ServiceCategory>('All');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null);
+
   const [srvModal, setSrvModal] = useState(false);
   const [editSrvId, setEditSrvId] = useState<string | undefined>();
   const [srvName, setSrvName] = useState('');
@@ -39,6 +54,30 @@ export const AdminCatalogTab: React.FC<Props> = ({
   const [offPct, setOffPct] = useState('20');
   const [offTarget, setOffTarget] = useState('all');
   const [offActive, setOffActive] = useState(true);
+
+  const sortedServices = useMemo(
+    () =>
+      [...services].sort((a, b) => {
+        if (a.displayOrder !== b.displayOrder) return a.displayOrder - b.displayOrder;
+        return a.name.localeCompare(b.name);
+      }),
+    [services]
+  );
+
+  const filteredServices = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return sortedServices.filter((s) => {
+      if (categoryFilter !== 'All' && s.category !== categoryFilter) return false;
+      if (q) {
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.category.toLowerCase().includes(q) ||
+          s.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [sortedServices, categoryFilter, searchTerm]);
 
   const openNewService = () => {
     setEditSrvId(undefined);
@@ -62,26 +101,89 @@ export const AdminCatalogTab: React.FC<Props> = ({
     setSrvModal(true);
   };
 
+  const openDuplicateService = (s: ServiceItem) => {
+    setEditSrvId(undefined);
+    setSrvName(`${s.name} (Copy)`);
+    setSrvCategory(s.category);
+    setSrvPrice(String(s.price));
+    setSrvDuration(String(s.durationMinutes));
+    setSrvDesc(s.description);
+    setSrvActive(false);
+    setSrvModal(true);
+  };
+
   const saveService = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await cloudApi.admin.saveService({
         id: editSrvId,
-        name: srvName,
+        name: srvName.trim(),
         category: srvCategory,
         price: Number(srvPrice),
         durationMinutes: Number(srvDuration),
-        description: srvDesc,
+        description: srvDesc.trim(),
         active: srvActive,
         displayOrder: editSrvId
           ? services.find((x) => x.id === editSrvId)?.displayOrder || 1
-          : services.length + 1,
+          : sortedServices.length > 0
+            ? Math.max(...sortedServices.map((x) => x.displayOrder)) + 1
+            : 1,
       });
       toast(editSrvId ? 'Service updated.' : 'Service added.');
       setSrvModal(false);
       onRefresh();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Unable to save service.', 'error');
+    }
+  };
+
+  const toggleServiceActive = async (s: ServiceItem) => {
+    setBusyId(s.id);
+    try {
+      await cloudApi.admin.saveService({...s, active: !s.active});
+      toast(s.active ? `${s.name} hidden from customers.` : `${s.name} is now visible to customers.`);
+      onRefresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to update service visibility.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const moveService = async (s: ServiceItem, direction: 'up' | 'down') => {
+    const idx = sortedServices.findIndex((item) => item.id === s.id);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= sortedServices.length) return;
+    const neighbor = sortedServices[swapIdx];
+    const orderA = idx + 1;
+    const orderB = swapIdx + 1;
+    setBusyId(s.id);
+    try {
+      await Promise.all([
+        cloudApi.admin.saveService({...s, displayOrder: orderB}),
+        cloudApi.admin.saveService({...neighbor, displayOrder: orderA}),
+      ]);
+      toast(`Moved ${s.name} ${direction}.`);
+      onRefresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to reorder services.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDeleteService = async () => {
+    if (!deleteTarget) return;
+    setBusyId(deleteTarget.id);
+    try {
+      await cloudApi.admin.deleteService(deleteTarget.id);
+      toast(`Removed ${deleteTarget.name}.`);
+      setDeleteTarget(null);
+      onRefresh();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to delete service.', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -112,9 +214,9 @@ export const AdminCatalogTab: React.FC<Props> = ({
     try {
       await cloudApi.admin.saveOffer({
         id: editOffId,
-        code: offCode,
-        title: offTitle,
-        description: offDesc,
+        code: offCode.trim().toUpperCase(),
+        title: offTitle.trim(),
+        description: offDesc.trim(),
         discountPercent: Number(offPct),
         applicableServiceId: offTarget,
         active: offActive,
@@ -127,79 +229,184 @@ export const AdminCatalogTab: React.FC<Props> = ({
     }
   };
 
+  const canReorder = categoryFilter === 'All' && !searchTerm.trim();
+
   return (
     <div className="space-y-8">
       {/* Services */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-sans text-lg font-bold text-ink">Services & Pricing</h2>
-            <p className="text-xs text-ink-muted">Edit prices, durations, descriptions, or hide services.</p>
+            <p className="text-xs text-ink-muted">
+              Add, edit, hide, duplicate, reorder, or remove services shown on your booking menu.
+            </p>
           </div>
           <button
             type="button"
             onClick={openNewService}
-            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs min-h-[38px]"
+            className="btn-primary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-h-[40px] self-start sm:self-auto whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Service</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {services.map((s) => (
-            <div key={s.id} className="card-surface p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs text-ink-muted">
-                      {s.category} · <span className="font-mono-num">{s.durationMinutes} min</span>
-                      {!s.active && (
-                        <span className="ml-2 text-[var(--status-danger)] font-semibold">Hidden</span>
-                      )}
-                    </div>
-                    <h3 className="font-sans text-base font-bold text-ink mt-0.5">{s.name}</h3>
-                  </div>
-                  <span className="font-mono-num text-base font-bold text-accent">
-                    {formatCurrency(s.price, settings.currencySymbol)}
-                  </span>
-                </div>
-                <p className="text-xs text-ink-muted leading-relaxed">{s.description}</p>
-              </div>
-              <div className="flex gap-2 pt-3 border-t border-token">
-                <button
-                  type="button"
-                  onClick={() => openEditService(s)}
-                  className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs min-h-[36px]"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await cloudApi.admin.deleteService(s.id);
-                      toast(`Removed ${s.name}.`);
-                      onRefresh();
-                    } catch (err) {
-                      toast(err instanceof Error ? err.message : 'Unable to delete service.', 'error');
-                    }
-                  }}
-                  className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs min-h-[36px] text-[var(--status-danger)]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </button>
-              </div>
-            </div>
-          ))}
+        {/* Filter & Search Bar */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(['All', ...CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold min-h-[34px] transition-colors whitespace-nowrap ${
+                  categoryFilter === cat
+                    ? 'bg-accent'
+                    : 'bg-surface border border-token text-ink-muted hover:text-ink'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <div className="relative md:w-64">
+            <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search services…"
+              className="input-token w-full pl-9 pr-3 py-2 text-xs min-h-[38px]"
+            />
+          </div>
         </div>
+
+        {filteredServices.length === 0 ? (
+          <div className="card-surface p-8 text-center text-sm text-ink-muted">
+            No services match your current filter.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {filteredServices.map((s, idx) => {
+              const busy = busyId === s.id;
+              return (
+                <div
+                  key={s.id}
+                  className={`card-surface p-5 flex flex-col justify-between gap-4 ${
+                    !s.active ? 'opacity-80' : ''
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                          <span>{s.category}</span>
+                          <span>·</span>
+                          <span className="font-mono-num">{s.durationMinutes} min</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                              s.active ? 'status-success' : 'bg-elevated text-ink-muted'
+                            }`}
+                          >
+                            {s.active ? 'Active' : 'Hidden'}
+                          </span>
+                        </div>
+                        <h3 className="font-sans text-base font-bold text-ink mt-1 leading-snug">
+                          {s.name}
+                        </h3>
+                      </div>
+                      <span className="font-mono-num text-base font-bold text-accent shrink-0">
+                        {formatCurrency(s.price, settings.currencySymbol)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">{s.description}</p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-token">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openEditService(s)}
+                        className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs min-h-[36px]"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => toggleServiceActive(s)}
+                        className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs min-h-[36px]"
+                      >
+                        {s.active ? (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Hide</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Show</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openDuplicateService(s)}
+                        title="Duplicate service"
+                        className="btn-secondary inline-flex items-center justify-center px-2.5 py-1.5 text-xs min-h-[36px]"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {canReorder && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy || idx === 0}
+                            aria-label={`Move ${s.name} up`}
+                            onClick={() => moveService(s, 'up')}
+                            className="btn-secondary p-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center disabled:opacity-40"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || idx === filteredServices.length - 1}
+                            aria-label={`Move ${s.name} down`}
+                            onClick={() => moveService(s, 'down')}
+                            className="btn-secondary p-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center disabled:opacity-40"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Delete ${s.name}`}
+                        onClick={() => setDeleteTarget(s)}
+                        className="btn-secondary p-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-[var(--status-danger)]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Offers */}
       <section className="space-y-4 pt-4 border-t border-token">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-sans text-lg font-bold text-ink">Offers & Promo Codes</h2>
             <p className="text-xs text-ink-muted">Configure discounts applied during customer checkout.</p>
@@ -207,7 +414,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
           <button
             type="button"
             onClick={openNewOffer}
-            className="btn-secondary inline-flex items-center gap-1.5 px-4 py-2 text-xs min-h-[38px]"
+            className="btn-secondary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-h-[38px] self-start sm:self-auto whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Offer</span>
@@ -222,7 +429,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
                 : services.find((s) => s.id === o.applicableServiceId)?.name || 'Selected service';
             return (
               <div key={o.id} className="card-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-num text-sm font-bold text-accent">{o.code}</span>
                     <span className="text-xs text-ink-muted">· {o.discountPercent}% off · {target}</span>
@@ -263,6 +470,37 @@ export const AdminCatalogTab: React.FC<Props> = ({
         </div>
       </section>
 
+      {/* Delete Service Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Service"
+        subtitle={deleteTarget?.name}
+        maxWidthClass="max-w-sm"
+      >
+        <p className="text-sm text-ink-muted leading-relaxed">
+          Remove <strong className="text-ink">{deleteTarget?.name}</strong> from your salon catalog?
+          Existing bookings referencing it stay intact. You can also hide a service instead if you plan to offer it later.
+        </p>
+        <div className="flex gap-2 mt-5">
+          <button
+            type="button"
+            onClick={() => setDeleteTarget(null)}
+            className="btn-secondary flex-1 py-2.5 text-sm"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(deleteTarget && busyId === deleteTarget.id)}
+            onClick={confirmDeleteService}
+            className="flex-1 py-2.5 text-sm font-semibold rounded-xl bg-[var(--status-danger)] text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Delete
+          </button>
+        </div>
+      </Modal>
+
       {/* Service Modal */}
       <Modal
         open={srvModal}
@@ -272,9 +510,9 @@ export const AdminCatalogTab: React.FC<Props> = ({
         <form onSubmit={saveService} className="space-y-4">
           <div className="space-y-1">
             <label className="text-xs font-semibold text-ink block">Service name</label>
-            <input required value={srvName} onChange={(e) => setSrvName(e.target.value)} className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
+            <input required value={srvName} onChange={(e) => setSrvName(e.target.value)} placeholder="e.g. Classic Haircut" className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-ink block">Category</label>
               <select value={srvCategory} onChange={(e) => setSrvCategory(e.target.value as ServiceCategory)} className="input-token w-full px-2.5 py-2 text-sm min-h-[42px]">
@@ -284,7 +522,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Price (₹)</label>
+              <label className="text-xs font-semibold text-ink block">Price ({settings.currencySymbol})</label>
               <input required type="number" min={0} value={srvPrice} onChange={(e) => setSrvPrice(e.target.value)} className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
             </div>
             <div className="space-y-1">

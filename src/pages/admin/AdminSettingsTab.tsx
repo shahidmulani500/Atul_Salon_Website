@@ -71,6 +71,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
   toast,
   onRefresh,
 }) => {
+  const [brandName, setBrandName] = useState(settings.brandName);
   const [address, setAddress] = useState(settings.address);
   const [ownerName, setOwnerName] = useState(settings.ownerName);
   const [mobile, setMobile] = useState(settings.mobile);
@@ -78,6 +79,10 @@ export const AdminSettingsTab: React.FC<Props> = ({
   const [weekdayClose, setWeekdayClose] = useState(settings.weekdayHours.closeTime);
   const [weekendOpen, setWeekendOpen] = useState(settings.weekendHours.openTime);
   const [weekendClose, setWeekendClose] = useState(settings.weekendHours.closeTime);
+  const [lunchEnabled, setLunchEnabled] = useState(settings.lunchBreak?.enabled ?? true);
+  const [lunchStart, setLunchStart] = useState(settings.lunchBreak?.startTime || '14:00');
+  const [lunchEnd, setLunchEnd] = useState(settings.lunchBreak?.endTime || '17:00');
+  const [lunchLabel, setLunchLabel] = useState(settings.lunchBreak?.label || 'Lunch & Rest Time');
   const [interval, setInterval] = useState(String(settings.slotIntervalMinutes));
   const [noticeHours, setNoticeHours] = useState(String(settings.cancellationNoticeHours));
   const [upiId, setUpiId] = useState(settings.upiId);
@@ -97,6 +102,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
   const [testingAlert, setTestingAlert] = useState(false);
 
   useEffect(() => {
+    setBrandName(settings.brandName);
     setAddress(settings.address);
     setOwnerName(settings.ownerName);
     setMobile(settings.mobile);
@@ -104,6 +110,10 @@ export const AdminSettingsTab: React.FC<Props> = ({
     setWeekdayClose(settings.weekdayHours.closeTime);
     setWeekendOpen(settings.weekendHours.openTime);
     setWeekendClose(settings.weekendHours.closeTime);
+    setLunchEnabled(settings.lunchBreak?.enabled ?? true);
+    setLunchStart(settings.lunchBreak?.startTime || '14:00');
+    setLunchEnd(settings.lunchBreak?.endTime || '17:00');
+    setLunchLabel(settings.lunchBreak?.label || 'Lunch & Rest Time');
     setInterval(String(settings.slotIntervalMinutes));
     setNoticeHours(String(settings.cancellationNoticeHours));
     setUpiId(settings.upiId);
@@ -132,11 +142,18 @@ export const AdminSettingsTab: React.FC<Props> = ({
     setSaving(true);
     try {
       await cloudApi.admin.updateSettings({
+        brandName: brandName.trim() || settings.brandName,
         address,
         ownerName,
         mobile: mobile.replace(/\D/g, ''),
         weekdayHours: {openTime: weekdayOpen, closeTime: weekdayClose},
         weekendHours: {openTime: weekendOpen, closeTime: weekendClose},
+        lunchBreak: {
+          enabled: lunchEnabled,
+          startTime: lunchStart,
+          endTime: lunchEnd,
+          label: lunchLabel.trim() || 'Lunch & Rest Time',
+        },
         slotIntervalMinutes: Number(interval),
         cancellationNoticeHours: Number(noticeHours),
         upiId: upiId.trim(),
@@ -241,6 +258,10 @@ export const AdminSettingsTab: React.FC<Props> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="md:col-span-2 space-y-1.5">
+            <label className="text-xs font-semibold text-ink block">Salon Brand Name (white-label)</label>
+            <input required value={brandName} onChange={(e) => setBrandName(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]" />
+          </div>
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-ink block">Owner name</label>
             <input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]" />
@@ -282,6 +303,60 @@ export const AdminSettingsTab: React.FC<Props> = ({
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-ink block">Cancellation notice (hours)</label>
             <input type="number" min={0} max={48} value={noticeHours} onChange={(e) => setNoticeHours(e.target.value)} className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]" />
+          </div>
+
+          {/* Daily Lunch & Rest Time Window */}
+          <div className="md:col-span-2 rounded-xl border border-dashed border-token bg-elevated/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-ink">Daily Lunch & Rest Break</div>
+                <p className="text-[11px] text-ink-muted">
+                  Slots inside this window are removed from online booking and walk-ins.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={lunchEnabled}
+                  onChange={(e) => setLunchEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span>Enabled</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-ink-muted block">Label</label>
+                <input
+                  type="text"
+                  value={lunchLabel}
+                  onChange={(e) => setLunchLabel(e.target.value)}
+                  disabled={!lunchEnabled}
+                  placeholder="Lunch & Rest Time"
+                  className="input-token w-full px-3 py-2 text-xs min-h-[40px] disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-ink-muted block">Break Start (IST)</label>
+                <input
+                  type="time"
+                  value={lunchStart}
+                  onChange={(e) => setLunchStart(e.target.value)}
+                  disabled={!lunchEnabled}
+                  className="input-token w-full px-3 py-2 text-xs font-mono-num min-h-[40px] disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-ink-muted block">Break End (IST)</label>
+                <input
+                  type="time"
+                  value={lunchEnd}
+                  onChange={(e) => setLunchEnd(e.target.value)}
+                  disabled={!lunchEnabled}
+                  className="input-token w-full px-3 py-2 text-xs font-mono-num min-h-[40px] disabled:opacity-60"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

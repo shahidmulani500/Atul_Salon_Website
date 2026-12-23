@@ -2,12 +2,16 @@ import 'dotenv/config';
 import express, {type Request, type Response} from 'express';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {and, asc, desc, eq, inArray} from 'drizzle-orm';
+import crypto from 'crypto';
+import {and, asc, desc, eq, inArray, ne, sql} from 'drizzle-orm';
 import {db} from './src/db/index.ts';
 import {
+  adminAccounts,
   adminMobileAlerts,
+  adminSessions,
   blockedTimes,
   bookings,
+  customerSessions,
   galleryItems,
   holidays,
   notifications,
@@ -22,17 +26,41 @@ import {
   getMobileAlertProviderStatus,
 } from './src/lib/adminNotify.ts';
 import {
+  ADMIN_SESSION_TTL_MS,
+  ADMIN_TOKEN_PREFIX,
+  checkLoginRateLimit,
+  clearLoginFailures,
+  createAdminSessionToken,
+  createCustomerSessionToken,
+  getEnvAdminCredentials,
+  hashAdminPassword,
+  hashSessionToken,
+  isValidAdminUsername,
+  normalizeAdminUsername,
+  recordLoginFailure,
+  timingSafeEqualText,
+  USER_SESSION_TTL_MS,
+  USER_TOKEN_PREFIX,
+  validateAdminPassword,
+  validateCustomerPassword,
+  verifyAdminPassword,
+} from './src/lib/adminPassword.ts';
+import {
   buildSlotsForDate,
   canCustomerModifyBooking,
   extractFirstName,
   formatMinutesTo12h,
+  formatTimeRangeHHMM,
+  getLunchBreakInfo,
   getNowIST,
+  parseTimeHHMM,
   rangesOverlap,
 } from './src/lib/time.ts';
 import {isValidUpiId} from './src/lib/upi.ts';
 import {
   optionalAuth,
-  requireAdmin,
+  requireAdminAuth,
+  requireAdminOrCustomerAuth,
   requireAuth,
   type AuthRequest,
   type DbUser,
@@ -50,7 +78,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', true);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  next();
+});
 app.use(express.json({limit: '4mb'}));
 
 function uid(prefix: string): string {
@@ -67,6 +103,12 @@ function mapSettings(row: typeof salonSettings.$inferSelect): SalonSettings {
     timezone: row.timezone,
     weekdayHours: {openTime: row.weekdayOpen, closeTime: row.weekdayClose},
     weekendHours: {openTime: row.weekendOpen, closeTime: row.weekendClose},
+    lunchBreak: {
+      enabled: row.lunchBreakEnabled,
+      startTime: row.lunchBreakStart,
+      endTime: row.lunchBreakEnd,
+      label: row.lunchBreakLabel,
+    },
     slotIntervalMinutes: row.slotIntervalMinutes,
     cancellationNoticeHours: row.cancellationNoticeHours,
     upiId: row.upiId,
@@ -180,6 +222,471 @@ async function notifyAdminsInApp(item: {
 // Health check (no eager DB query)
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({status: 'ok'});
+});
+
+// --------------------------------------------------------------------------
+// CUSTOMER ACCOUNT AUTHENTICATION (Stored directly in PostgreSQL)
+// --------------------------------------------------------------------------
+
+app.post('/api/auth/signup', async (req: Request, res: Response) => {
+  try {
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    const mobile = String(req.body?.mobile || '').replace(/\D/g, '');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+
+    if (name.length < 2) {
+      res.status(400).json({error: 'Full name must be at least 2 characters.'});
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      res.status(400).json({error: 'Enter a valid 10-digit Indian mobile number.'});
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({error: 'Enter a valid email address.'});
+      return;
+    }
+    const pwdErr = validateCustomerPassword(password);
+    if (pwdErr) {
+      res.status(400).json({error: pwdErr});
+      return;
+    }
+
+    const existing = await db
+      .select({id: users.id})
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    if (existing.length > 0) {
+      res.status(409).json({
+        error: 'An account with this email already exists. Please sign in instead.',
+      });
+      return;
+    }
+
+    const passwordHash = hashAdminPassword(password);
+    const {rawToken, tokenHash} = createCustomerSessionToken();
+    const expiresAt = new Date(Date.now() + USER_SESSION_TTL_MS);
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid: `local:${crypto.randomUUID()}`,
+        name,
+        firstName: extractFirstName(name),
+        mobile,
+        email,
+        passwordHash,
+        role: 'customer',
+      })
+      .returning();
+
+    await db.insert(customerSessions).values({
+      tokenHash,
+      userId: created.id,
+      expiresAt,
+    });
+
+    res.status(201).json({
+      token: rawToken,
+      expiresAt: expiresAt.toISOString(),
+      user: mapUser(created),
+    });
+  } catch (err) {
+    console.error('Customer signup failed:', err);
+    res.status(500).json({error: 'Unable to create your account right now.'});
+  }
+});
+
+app.post('/api/auth/login', async (req: Request, res: Response) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `cust:${clientIp}:${email || 'blank'}`;
+
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many failed attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    if (!email || !password) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'Enter both email and password.'});
+      return;
+    }
+
+    const rows = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    const account = rows[0];
+
+    if (!account || !account.passwordHash || !verifyAdminPassword(password, account.passwordHash)) {
+      recordLoginFailure(rateKey);
+      res.status(401).json({error: 'Invalid email or password. Try again or use Forgot password.'});
+      return;
+    }
+
+    clearLoginFailures(rateKey);
+    const {rawToken, tokenHash} = createCustomerSessionToken();
+    const expiresAt = new Date(Date.now() + USER_SESSION_TTL_MS);
+
+    await db.insert(customerSessions).values({
+      tokenHash,
+      userId: account.id,
+      expiresAt,
+    });
+
+    res.json({
+      token: rawToken,
+      expiresAt: expiresAt.toISOString(),
+      user: mapUser(account),
+    });
+  } catch (err) {
+    console.error('Customer login failed:', err);
+    res.status(500).json({error: 'Unable to sign in right now.'});
+  }
+});
+
+app.post('/api/auth/logout', async (req: Request, res: Response) => {
+  try {
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      const token = header.slice('Bearer '.length).trim();
+      if (token.startsWith(USER_TOKEN_PREFIX)) {
+        await db.delete(customerSessions).where(eq(customerSessions.tokenHash, hashSessionToken(token)));
+      }
+    }
+    res.json({ok: true});
+  } catch (err) {
+    console.error('Customer logout failed:', err);
+    res.status(500).json({error: 'Unable to sign out.'});
+  }
+});
+
+app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({error: 'Enter a valid email address.'});
+    return;
+  }
+  // Never reveal whether an account exists or return reset tokens in the HTTP response.
+  res.json({
+    ok: true,
+    message:
+      'If an account exists for this email, follow the reset email link (for Google accounts) or contact the salon owner for account assistance.',
+  });
+});
+
+// --------------------------------------------------------------------------
+// STANDALONE ADMIN AUTHENTICATION (Username + Password, White-Label Ready)
+// --------------------------------------------------------------------------
+
+app.get('/api/admin-auth/status', async (_req: Request, res: Response) => {
+  try {
+    const envCreds = getEnvAdminCredentials();
+    const existing = await db.select({id: adminAccounts.id}).from(adminAccounts).limit(1);
+    const hasDatabaseAccount = existing.length > 0;
+    const setupRequired = !envCreds && !hasDatabaseAccount;
+    res.json({
+      setupRequired,
+      envConfigured: Boolean(envCreds),
+      hasDatabaseAccount,
+    });
+  } catch (err) {
+    console.error('Admin auth status failed:', err);
+    res.status(500).json({error: 'Unable to check Admin login status.'});
+  }
+});
+
+// One-time atomic first-run claim when ADMIN_PASSWORD env is unset and DB has no Admin account
+app.post('/api/admin-auth/setup', async (req: Request, res: Response) => {
+  try {
+    if (getEnvAdminCredentials()) {
+      res.status(409).json({
+        error: 'Admin credentials are already configured via environment secrets.',
+      });
+      return;
+    }
+
+    const username = normalizeAdminUsername(req.body?.username);
+    const displayName = String(req.body?.displayName || 'Salon Owner').trim().slice(0, 60) || 'Salon Owner';
+    const password = String(req.body?.password || '');
+
+    if (!isValidAdminUsername(username)) {
+      res.status(400).json({
+        error: 'Username must be 3–32 characters using letters, numbers, dot, dash, or underscore.',
+      });
+      return;
+    }
+    const pwdErr = validateAdminPassword(password);
+    if (pwdErr) {
+      res.status(400).json({error: pwdErr});
+      return;
+    }
+
+    const passwordHash = hashAdminPassword(password);
+    const {rawToken, tokenHash} = createAdminSessionToken();
+    const expiresAt = new Date(Date.now() + ADMIN_SESSION_TTL_MS);
+
+    const created = await db.transaction(async (tx) => {
+      // Advisory transaction lock prevents two simultaneous setup requests from both succeeding
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(7428193)`);
+      const existing = await tx.select({id: adminAccounts.id}).from(adminAccounts).limit(1);
+      if (existing.length > 0) {
+        return null;
+      }
+      const [acct] = await tx
+        .insert(adminAccounts)
+        .values({username, displayName, passwordHash, role: 'admin'})
+        .returning();
+      await tx.insert(adminSessions).values({
+        tokenHash,
+        adminAccountId: acct.id,
+        username: acct.username,
+        displayName: acct.displayName,
+        source: 'database',
+        expiresAt,
+      });
+      return acct;
+    });
+
+    if (!created) {
+      res.status(409).json({error: 'An Admin account has already been claimed. Please sign in.'});
+      return;
+    }
+
+    res.status(201).json({
+      token: rawToken,
+      expiresAt: expiresAt.toISOString(),
+      admin: {
+        username: created.username,
+        displayName: created.displayName,
+        source: 'database',
+      },
+    });
+  } catch (err) {
+    console.error('Admin first-run setup failed:', err);
+    res.status(500).json({error: 'Unable to complete initial Admin setup.'});
+  }
+});
+
+app.post('/api/admin-auth/login', async (req: Request, res: Response) => {
+  try {
+    const username = normalizeAdminUsername(req.body?.username);
+    const password = String(req.body?.password || '');
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `${clientIp}:${username || 'blank'}`;
+
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many failed attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    if (!username || !password) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'Enter both username and password.'});
+      return;
+    }
+
+    const envCreds = getEnvAdminCredentials();
+    let matched: {
+      adminAccountId: number | null;
+      username: string;
+      displayName: string;
+      source: 'env' | 'database';
+    } | null = null;
+
+    if (envCreds) {
+      const userOk = timingSafeEqualText(username, envCreds.username);
+      const passOk = timingSafeEqualText(password, envCreds.password);
+      if (userOk && passOk) {
+        matched = {
+          adminAccountId: null,
+          username: envCreds.username,
+          displayName: 'Salon Owner',
+          source: 'env',
+        };
+      }
+    } else {
+      const rows = await db
+        .select()
+        .from(adminAccounts)
+        .where(eq(adminAccounts.username, username))
+        .limit(1);
+      const acct = rows[0];
+      if (acct && verifyAdminPassword(password, acct.passwordHash)) {
+        matched = {
+          adminAccountId: acct.id,
+          username: acct.username,
+          displayName: acct.displayName,
+          source: 'database',
+        };
+      }
+    }
+
+    if (!matched) {
+      recordLoginFailure(rateKey);
+      res.status(401).json({error: 'Invalid Admin username or password.'});
+      return;
+    }
+
+    clearLoginFailures(rateKey);
+    const {rawToken, tokenHash} = createAdminSessionToken();
+    const expiresAt = new Date(Date.now() + ADMIN_SESSION_TTL_MS);
+
+    await db.insert(adminSessions).values({
+      tokenHash,
+      adminAccountId: matched.adminAccountId,
+      username: matched.username,
+      displayName: matched.displayName,
+      source: matched.source,
+      expiresAt,
+    });
+
+    res.json({
+      token: rawToken,
+      expiresAt: expiresAt.toISOString(),
+      admin: {
+        username: matched.username,
+        displayName: matched.displayName,
+        source: matched.source,
+      },
+    });
+  } catch (err) {
+    console.error('Admin login failed:', err);
+    res.status(500).json({error: 'Unable to sign in right now.'});
+  }
+});
+
+app.post('/api/admin-auth/logout', async (req: Request, res: Response) => {
+  try {
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      const token = header.slice('Bearer '.length).trim();
+      if (token.startsWith(ADMIN_TOKEN_PREFIX)) {
+        await db.delete(adminSessions).where(eq(adminSessions.tokenHash, hashSessionToken(token)));
+      }
+    }
+    res.json({ok: true});
+  } catch (err) {
+    console.error('Admin logout failed:', err);
+    res.status(500).json({error: 'Unable to log out.'});
+  }
+});
+
+app.get('/api/admin-auth/me', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  const p = req.adminPrincipal!;
+  res.json({
+    admin: {
+      username: p.username,
+      displayName: p.displayName,
+      source: p.source,
+    },
+  });
+});
+
+app.post('/api/admin-auth/credentials', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const principal = req.adminPrincipal!;
+    if (principal.source === 'env') {
+      res.status(400).json({
+        error: 'Credentials are controlled by environment secrets (ADMIN_USERNAME / ADMIN_PASSWORD). Update them in Secrets instead.',
+      });
+      return;
+    }
+    if (principal.source === 'firebase' || principal.adminAccountId === null) {
+      res.status(400).json({
+        error: 'Sign in with your Admin username and password to rotate credentials.',
+      });
+      return;
+    }
+
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newUsername = req.body?.newUsername
+      ? normalizeAdminUsername(req.body.newUsername)
+      : principal.username;
+    const newDisplayName = req.body?.displayName
+      ? String(req.body.displayName).trim().slice(0, 60)
+      : principal.displayName;
+    const newPassword = req.body?.newPassword ? String(req.body.newPassword) : '';
+
+    const [acct] = await db
+      .select()
+      .from(adminAccounts)
+      .where(eq(adminAccounts.id, principal.adminAccountId))
+      .limit(1);
+
+    if (!acct || !verifyAdminPassword(currentPassword, acct.passwordHash)) {
+      res.status(401).json({error: 'Current password is incorrect.'});
+      return;
+    }
+    if (!isValidAdminUsername(newUsername)) {
+      res.status(400).json({
+        error: 'Username must be 3–32 characters using letters, numbers, dot, dash, or underscore.',
+      });
+      return;
+    }
+
+    let nextPasswordHash = acct.passwordHash;
+    if (newPassword) {
+      const pwdErr = validateAdminPassword(newPassword);
+      if (pwdErr) {
+        res.status(400).json({error: pwdErr});
+        return;
+      }
+      nextPasswordHash = hashAdminPassword(newPassword);
+    }
+
+    const [updated] = await db
+      .update(adminAccounts)
+      .set({
+        username: newUsername,
+        displayName: newDisplayName || acct.displayName,
+        passwordHash: nextPasswordHash,
+        updatedAt: new Date(),
+      })
+      .where(eq(adminAccounts.id, acct.id))
+      .returning();
+
+    // Update current session label and revoke all other active sessions
+    if (principal.tokenHash) {
+      await db
+        .update(adminSessions)
+        .set({username: updated.username, displayName: updated.displayName})
+        .where(eq(adminSessions.tokenHash, principal.tokenHash));
+      await db
+        .delete(adminSessions)
+        .where(
+          and(
+            eq(adminSessions.adminAccountId, acct.id),
+            ne(adminSessions.tokenHash, principal.tokenHash)
+          )
+        );
+    }
+
+    res.json({
+      admin: {
+        username: updated.username,
+        displayName: updated.displayName,
+        source: 'database',
+      },
+    });
+  } catch (err) {
+    console.error('Update admin credentials failed:', err);
+    res.status(500).json({error: 'Unable to update Admin credentials.'});
+  }
 });
 
 // --------------------------------------------------------------------------
@@ -479,7 +986,7 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
       db.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
     ]);
 
-    const {holiday, slots} = buildSlotsForDate({
+    const {holiday, lunchBreak, slots} = buildSlotsForDate({
       date,
       durationMinutes: service.durationMinutes,
       settings: settingsObj,
@@ -488,7 +995,21 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
       blockedTimes: blkRows,
     });
     if (holiday) {
-      res.status(409).json({error: `Atul Salon is closed on this date (${holiday.reason}).`});
+      res.status(409).json({error: `${settingsObj.brandName} is closed on this date (${holiday.reason}).`});
+      return;
+    }
+    if (
+      lunchBreak.enabled &&
+      rangesOverlap(
+        startMinutes,
+        startMinutes + service.durationMinutes,
+        lunchBreak.startMinutes,
+        lunchBreak.endMinutes
+      )
+    ) {
+      res.status(409).json({
+        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose a morning or evening slot.`,
+      });
       return;
     }
     const match = slots.find((sl) => sl.startMinutes === startMinutes);
@@ -602,21 +1123,22 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
   }
 });
 
-app.post('/api/bookings/:id/cancel', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/bookings/:id/cancel', requireAdminOrCustomerAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
+    const isAdmin = Boolean(req.adminPrincipal);
     const settingsRow = await getSettingsRow();
     const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
     if (!existing) {
       res.status(404).json({error: 'Booking not found.'});
       return;
     }
-    if (existing.customerId !== req.dbUser!.id && req.dbUser!.role !== 'admin') {
+    if (!isAdmin && (!req.dbUser || existing.customerId !== req.dbUser.id)) {
       res.status(403).json({error: 'You can only cancel your own bookings.'});
       return;
     }
     const check = canCustomerModifyBooking(mapBooking(existing), settingsRow.cancellationNoticeHours);
-    if (req.dbUser!.role !== 'admin' && !check.allowed) {
+    if (!isAdmin && !check.allowed) {
       res.status(400).json({error: check.reason || 'Cancellation window has passed.'});
       return;
     }
@@ -640,12 +1162,12 @@ app.post('/api/bookings/:id/cancel', requireAuth, async (req: AuthRequest, res: 
   }
 });
 
-app.post('/api/bookings/:id/reschedule', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/bookings/:id/reschedule', requireAdminOrCustomerAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
     const newDate = String(req.body?.newDate || '');
     const newStartMinutes = Number(req.body?.newStartMinutes);
-    const isAdmin = req.dbUser!.role === 'admin';
+    const isAdmin = Boolean(req.adminPrincipal);
 
     const settingsRow = await getSettingsRow();
     const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
@@ -653,7 +1175,7 @@ app.post('/api/bookings/:id/reschedule', requireAuth, async (req: AuthRequest, r
       res.status(404).json({error: 'Booking not found.'});
       return;
     }
-    if (!isAdmin && existing.customerId !== req.dbUser!.id) {
+    if (!isAdmin && (!req.dbUser || existing.customerId !== req.dbUser.id)) {
       res.status(403).json({error: 'You can only reschedule your own bookings.'});
       return;
     }
@@ -671,7 +1193,7 @@ app.post('/api/bookings/:id/reschedule', requireAuth, async (req: AuthRequest, r
       db.select().from(blockedTimes).where(eq(blockedTimes.date, newDate)),
     ]);
 
-    const {holiday, slots} = buildSlotsForDate({
+    const {holiday, lunchBreak, slots} = buildSlotsForDate({
       date: newDate,
       durationMinutes: existing.durationMinutes,
       settings: mapSettings(settingsRow),
@@ -682,7 +1204,21 @@ app.post('/api/bookings/:id/reschedule', requireAuth, async (req: AuthRequest, r
       allowPastForWalkIn: isAdmin,
     });
     if (holiday) {
-      res.status(409).json({error: `Atul Salon is closed on ${newDate} (${holiday.reason}).`});
+      res.status(409).json({error: `${settingsRow.brandName} is closed on ${newDate} (${holiday.reason}).`});
+      return;
+    }
+    if (
+      lunchBreak.enabled &&
+      rangesOverlap(
+        newStartMinutes,
+        newStartMinutes + existing.durationMinutes,
+        lunchBreak.startMinutes,
+        lunchBreak.endMinutes
+      )
+    ) {
+      res.status(409).json({
+        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
+      });
       return;
     }
     const match = slots.find((sl) => sl.startMinutes === newStartMinutes);
@@ -773,7 +1309,7 @@ app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, re
 // ADMIN-ONLY ENDPOINTS
 // --------------------------------------------------------------------------
 
-app.get('/api/admin/bootstrap', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+app.get('/api/admin/bootstrap', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
   try {
     const settingsRow = await getSettingsRow();
     const [bkgRows, srvRows, offRows, galRows, custRows, holRows, blkRows, alertRows] =
@@ -810,7 +1346,7 @@ app.get('/api/admin/bootstrap', requireAuth, requireAdmin, async (_req: AuthRequ
   }
 });
 
-app.post('/api/admin/walk-in', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/walk-in', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const settingsRow = await getSettingsRow();
     const serviceId = String(req.body?.serviceId || '');
@@ -837,7 +1373,7 @@ app.post('/api/admin/walk-in', requireAuth, requireAdmin, async (req: AuthReques
       db.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
     ]);
 
-    const {slots} = buildSlotsForDate({
+    const {lunchBreak, slots} = buildSlotsForDate({
       date,
       durationMinutes: service.durationMinutes,
       settings: mapSettings(settingsRow),
@@ -846,6 +1382,20 @@ app.post('/api/admin/walk-in', requireAuth, requireAdmin, async (req: AuthReques
       blockedTimes: blkRows,
       allowPastForWalkIn: true,
     });
+    if (
+      lunchBreak.enabled &&
+      rangesOverlap(
+        startMinutes,
+        startMinutes + service.durationMinutes,
+        lunchBreak.startMinutes,
+        lunchBreak.endMinutes
+      )
+    ) {
+      res.status(409).json({
+        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
+      });
+      return;
+    }
     const match = slots.find((sl) => sl.startMinutes === startMinutes);
     if (!match || match.state !== 'free') {
       res.status(409).json({error: 'Slot unavailable for walk-in.'});
@@ -886,7 +1436,7 @@ app.post('/api/admin/walk-in', requireAuth, requireAdmin, async (req: AuthReques
   }
 });
 
-app.post('/api/admin/bookings/:id/status', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/bookings/:id/status', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
     const status = String(req.body?.status || '') as BookingStatus;
@@ -942,7 +1492,7 @@ app.post('/api/admin/bookings/:id/status', requireAuth, requireAdmin, async (req
   }
 });
 
-app.post('/api/admin/bookings/:id/payment', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/bookings/:id/payment', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
     const paymentStatus = String(req.body?.paymentStatus || '') as PaymentStatus;
@@ -973,7 +1523,7 @@ app.post('/api/admin/bookings/:id/payment', requireAuth, requireAdmin, async (re
   }
 });
 
-app.post('/api/admin/services', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/services', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.body?.id ? String(req.body.id) : uid('srv');
     const name = String(req.body?.name || '').trim();
@@ -1005,7 +1555,7 @@ app.post('/api/admin/services', requireAuth, requireAdmin, async (req: AuthReque
   }
 });
 
-app.delete('/api/admin/services/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/services/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     await db.delete(services).where(eq(services.id, req.params.id));
     res.json({ok: true});
@@ -1014,7 +1564,7 @@ app.delete('/api/admin/services/:id', requireAuth, requireAdmin, async (req: Aut
   }
 });
 
-app.post('/api/admin/offers', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/offers', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.body?.id ? String(req.body.id) : uid('off');
     const code = String(req.body?.code || '').trim().toUpperCase();
@@ -1046,7 +1596,7 @@ app.post('/api/admin/offers', requireAuth, requireAdmin, async (req: AuthRequest
   }
 });
 
-app.delete('/api/admin/offers/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/offers/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     await db.delete(offers).where(eq(offers.id, req.params.id));
     res.json({ok: true});
@@ -1055,7 +1605,7 @@ app.delete('/api/admin/offers/:id', requireAuth, requireAdmin, async (req: AuthR
   }
 });
 
-app.post('/api/admin/holidays', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/holidays', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const date = String(req.body?.date || '');
     const reason = String(req.body?.reason || 'Salon Holiday').trim();
@@ -1071,7 +1621,7 @@ app.post('/api/admin/holidays', requireAuth, requireAdmin, async (req: AuthReque
   }
 });
 
-app.delete('/api/admin/holidays/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/holidays/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     await db.delete(holidays).where(eq(holidays.id, req.params.id));
     res.json({ok: true});
@@ -1080,7 +1630,7 @@ app.delete('/api/admin/holidays/:id', requireAuth, requireAdmin, async (req: Aut
   }
 });
 
-app.post('/api/admin/blocked-times', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/blocked-times', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const date = String(req.body?.date || '');
     const startMinutes = Number(req.body?.startMinutes);
@@ -1107,7 +1657,7 @@ app.post('/api/admin/blocked-times', requireAuth, requireAdmin, async (req: Auth
   }
 });
 
-app.delete('/api/admin/blocked-times/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/blocked-times/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     await db.delete(blockedTimes).where(eq(blockedTimes.id, req.params.id));
     res.json({ok: true});
@@ -1116,7 +1666,7 @@ app.delete('/api/admin/blocked-times/:id', requireAuth, requireAdmin, async (req
   }
 });
 
-app.post('/api/admin/gallery', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/gallery', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.body?.id ? String(req.body.id) : uid('gal');
     const title = String(req.body?.title || '').trim();
@@ -1149,7 +1699,7 @@ app.post('/api/admin/gallery', requireAuth, requireAdmin, async (req: AuthReques
   }
 });
 
-app.delete('/api/admin/gallery/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/gallery/:id', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     await db.delete(galleryItems).where(eq(galleryItems.id, req.params.id));
     res.json({ok: true});
@@ -1158,7 +1708,7 @@ app.delete('/api/admin/gallery/:id', requireAuth, requireAdmin, async (req: Auth
   }
 });
 
-app.patch('/api/admin/settings', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+app.patch('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const current = await getSettingsRow();
     const rawUpi = req.body?.upiId !== undefined ? String(req.body.upiId).trim() : current.upiId;
@@ -1169,16 +1719,78 @@ app.patch('/api/admin/settings', requireAuth, requireAdmin, async (req: AuthRequ
     const mobile =
       req.body?.mobile !== undefined ? String(req.body.mobile).replace(/\D/g, '') : current.mobile;
 
+    const nextBrandName =
+      req.body?.brandName !== undefined
+        ? String(req.body.brandName).trim().slice(0, 60) || current.brandName
+        : current.brandName;
+
+    const nextWeekdayOpen = req.body?.weekdayHours?.openTime ?? current.weekdayOpen;
+    const nextWeekdayClose = req.body?.weekdayHours?.closeTime ?? current.weekdayClose;
+    const nextWeekendOpen = req.body?.weekendHours?.openTime ?? current.weekendOpen;
+    const nextWeekendClose = req.body?.weekendHours?.closeTime ?? current.weekendClose;
+
+    const hhmmRe = /^\d{2}:\d{2}$/;
+    if (
+      !hhmmRe.test(nextWeekdayOpen) ||
+      !hhmmRe.test(nextWeekdayClose) ||
+      parseTimeHHMM(nextWeekdayClose) <= parseTimeHHMM(nextWeekdayOpen)
+    ) {
+      res.status(400).json({error: 'Weekday closing time must be after opening time.'});
+      return;
+    }
+    if (
+      !hhmmRe.test(nextWeekendOpen) ||
+      !hhmmRe.test(nextWeekendClose) ||
+      parseTimeHHMM(nextWeekendClose) <= parseTimeHHMM(nextWeekendOpen)
+    ) {
+      res.status(400).json({error: 'Weekend closing time must be after opening time.'});
+      return;
+    }
+
+    const currentLunch = getLunchBreakInfo(mapSettings(current));
+    const nextLunchEnabled =
+      req.body?.lunchBreak?.enabled !== undefined
+        ? Boolean(req.body.lunchBreak.enabled)
+        : current.lunchBreakEnabled;
+    const nextLunchStart =
+      req.body?.lunchBreak?.startTime !== undefined
+        ? String(req.body.lunchBreak.startTime).trim()
+        : current.lunchBreakStart || currentLunch.startTime;
+    const nextLunchEnd =
+      req.body?.lunchBreak?.endTime !== undefined
+        ? String(req.body.lunchBreak.endTime).trim()
+        : current.lunchBreakEnd || currentLunch.endTime;
+    const nextLunchLabel =
+      req.body?.lunchBreak?.label !== undefined
+        ? String(req.body.lunchBreak.label).trim().slice(0, 60) || 'Lunch & Rest Time'
+        : current.lunchBreakLabel || 'Lunch & Rest Time';
+
+    if (
+      nextLunchEnabled &&
+      (!hhmmRe.test(nextLunchStart) ||
+        !hhmmRe.test(nextLunchEnd) ||
+        parseTimeHHMM(nextLunchEnd) <= parseTimeHHMM(nextLunchStart))
+    ) {
+      res.status(400).json({error: 'Break end time must be after break start time.'});
+      return;
+    }
+
     const [updated] = await db
       .update(salonSettings)
       .set({
+        brandName: nextBrandName,
+        upiPayeeName: nextBrandName,
         ownerName: req.body?.ownerName !== undefined ? String(req.body.ownerName).trim() : current.ownerName,
         mobile,
         address: req.body?.address !== undefined ? String(req.body.address).trim() : current.address,
-        weekdayOpen: req.body?.weekdayHours?.openTime ?? current.weekdayOpen,
-        weekdayClose: req.body?.weekdayHours?.closeTime ?? current.weekdayClose,
-        weekendOpen: req.body?.weekendHours?.openTime ?? current.weekendOpen,
-        weekendClose: req.body?.weekendHours?.closeTime ?? current.weekendClose,
+        weekdayOpen: nextWeekdayOpen,
+        weekdayClose: nextWeekdayClose,
+        weekendOpen: nextWeekendOpen,
+        weekendClose: nextWeekendClose,
+        lunchBreakEnabled: nextLunchEnabled,
+        lunchBreakStart: nextLunchStart,
+        lunchBreakEnd: nextLunchEnd,
+        lunchBreakLabel: nextLunchLabel,
         slotIntervalMinutes:
           req.body?.slotIntervalMinutes !== undefined
             ? Number(req.body.slotIntervalMinutes)
@@ -1207,7 +1819,7 @@ app.patch('/api/admin/settings', requireAuth, requireAdmin, async (req: AuthRequ
 });
 
 // Admin mobile notification alert endpoints
-app.get('/api/admin/alerts', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+app.get('/api/admin/alerts', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
   try {
     const rows = await db
       .select()
@@ -1224,7 +1836,7 @@ app.get('/api/admin/alerts', requireAuth, requireAdmin, async (_req: AuthRequest
   }
 });
 
-app.post('/api/admin/alerts/test', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+app.post('/api/admin/alerts/test', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
   try {
     const settingsRow = await getSettingsRow();
     const messageBody =
@@ -1246,7 +1858,7 @@ app.post('/api/admin/alerts/test', requireAuth, requireAdmin, async (_req: AuthR
 });
 
 // Admin-only full snapshot for Excel (.xlsx) backup export
-app.get('/api/admin/export-snapshot', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+app.get('/api/admin/export-snapshot', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
   try {
     const settingsRow = await getSettingsRow();
     const [bkgRows, srvRows, offRows, userRows, holRows, blkRows, galRows] = await Promise.all([

@@ -27,6 +27,13 @@ export type DayRangeHours = {
   closeTime: string; // HH:mm 24-hour e.g. "22:00"
 };
 
+export interface LunchBreakWindow {
+  enabled: boolean;
+  startTime: string; // HH:mm 24-hour e.g. "14:00"
+  endTime: string; // HH:mm 24-hour e.g. "17:00"
+  label: string; // e.g. "Lunch & Rest Time"
+}
+
 export interface SalonSettings {
   brandName: string;
   ownerName: string;
@@ -36,6 +43,7 @@ export interface SalonSettings {
   timezone: string;
   weekdayHours: DayRangeHours; // Mon-Fri
   weekendHours: DayRangeHours; // Sat-Sun
+  lunchBreak?: LunchBreakWindow; // default 14:00 - 17:00 Lunch & Rest Time
   slotIntervalMinutes: number; // e.g. 15, 20, 30
   cancellationNoticeHours: number; // default 2
   upiId: string; // empty string keeps UPI switched off

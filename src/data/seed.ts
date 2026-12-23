@@ -2,10 +2,10 @@ import type {SalonDatabaseSnapshot} from '../types/salon';
 import {addDaysToDateStr, getNowIST} from '../lib/time';
 
 export const DEMO_ADMIN_EMAIL = 'atul@atulsalon.in';
-export const DEMO_ADMIN_PASS = 'Atul@2026';
+export const DEMO_ADMIN_PASS = '';
 
 export const DEMO_CUSTOMER_EMAIL = 'rohan@example.com';
-export const DEMO_CUSTOMER_PASS = 'Guest@123';
+export const DEMO_CUSTOMER_PASS = '';
 
 export function buildSeedDatabase(): SalonDatabaseSnapshot {
   const {date: today} = getNowIST();
@@ -24,6 +24,12 @@ export function buildSeedDatabase(): SalonDatabaseSnapshot {
       timezone: 'Asia/Kolkata',
       weekdayHours: {openTime: '09:00', closeTime: '22:00'},
       weekendHours: {openTime: '09:00', closeTime: '22:30'},
+      lunchBreak: {
+        enabled: true,
+        startTime: '14:00',
+        endTime: '17:00',
+        label: 'Lunch & Rest Time',
+      },
       slotIntervalMinutes: 15,
       cancellationNoticeHours: 2,
       upiId: '', // Kept empty so UPI stays switched off until Admin enters a UPI ID
@@ -130,7 +136,7 @@ export function buildSeedDatabase(): SalonDatabaseSnapshot {
         firstName: 'Vikram',
         mobile: '9988776655',
         email: 'vikram@example.com',
-        passwordHash: 'Guest@123',
+        passwordHash: '',
         role: 'customer',
         createdAt: nowIso,
         themePreference: 'light',
@@ -143,7 +149,7 @@ export function buildSeedDatabase(): SalonDatabaseSnapshot {
         firstName: 'Amit',
         mobile: '9765432109',
         email: 'amit@example.com',
-        passwordHash: 'Guest@123',
+        passwordHash: '',
         role: 'customer',
         createdAt: nowIso,
         themePreference: 'light',
@@ -188,8 +194,8 @@ export function buildSeedDatabase(): SalonDatabaseSnapshot {
         serviceId: 'srv-spa',
         serviceName: 'Keratin Hair Spa',
         date: yesterday,
-        startMinutes: 16 * 60,
-        endMinutes: 16 * 60 + 45,
+        startMinutes: 17 * 60 + 15,
+        endMinutes: 18 * 60,
         durationMinutes: 45,
         basePrice: 450,
         discountAmount: 0,
