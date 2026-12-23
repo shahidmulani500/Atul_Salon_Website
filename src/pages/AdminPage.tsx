@@ -1,0 +1,431 @@
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {FileSpreadsheet, Lock, Plus} from 'lucide-react';
+import {Modal} from '../components/Modal';
+import {useApp} from '../context/AppContext';
+import {downloadSalonExcelBackup} from '../lib/excelExport';
+import {
+  buildSlotsForDate,
+  formatCurrency,
+  getNowIST,
+} from '../lib/time';
+import {cloudApi} from '../repositories/cloudApiRepo';
+import type {
+  AdminMobileAlertRecord,
+  BlockedTimeItem,
+  BookingRecord,
+  GalleryItem,
+  HolidayItem,
+  MobileAlertProviderStatus,
+  OfferItem,
+  PaymentMethod,
+  PublicUserSummary,
+  ServiceItem,
+} from '../types/salon';
+import {AdminAppointmentsTab} from './admin/AdminAppointmentsTab';
+import {AdminCatalogTab} from './admin/AdminCatalogTab';
+import {AdminRecordsGalleryTab} from './admin/AdminRecordsGalleryTab';
+import {AdminSettingsTab} from './admin/AdminSettingsTab';
+
+type AdminTab = 'appointments' | 'catalog' | 'settings' | 'records';
+
+export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
+  const {user, settings, toast, refreshAll, dbTick} = useApp();
+  const [tab, setTab] = useState<AdminTab>('appointments');
+
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [allServices, setAllServices] = useState<ServiceItem[]>([]);
+  const [allOffers, setAllOffers] = useState<OfferItem[]>([]);
+  const [allGallery, setAllGallery] = useState<GalleryItem[]>([]);
+  const [customers, setCustomers] = useState<PublicUserSummary[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [blockedTimes, setBlockedTimes] = useState<BlockedTimeItem[]>([]);
+  const [mobileAlerts, setMobileAlerts] = useState<AdminMobileAlertRecord[]>([]);
+  const [alertProviders, setAlertProviders] = useState<MobileAlertProviderStatus>({
+    fast2smsConfigured: false,
+    twilioSmsConfigured: false,
+    twilioWhatsappConfigured: false,
+    metaWhatsappConfigured: false,
+  });
+  const [loading, setLoading] = useState(true);
+
+  // Walk-In Modal state
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [wiName, setWiName] = useState('');
+  const [wiMobile, setWiMobile] = useState('');
+  const [wiServiceId, setWiServiceId] = useState('');
+  const [wiDate, setWiDate] = useState(getNowIST().date);
+  const [wiStartMin, setWiStartMin] = useState<number | null>(null);
+  const [wiMethod, setWiMethod] = useState<PaymentMethod>('cash');
+  const [wiSaving, setWiSaving] = useState(false);
+
+  const loadAdminData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await cloudApi.admin.getBootstrap();
+      setBookings(data.bookings);
+      setAllServices(data.services);
+      setAllOffers(data.offers);
+      setAllGallery(data.gallery);
+      setCustomers(data.customers);
+      setHolidays(data.holidays);
+      setBlockedTimes(data.blockedTimes);
+      setMobileAlerts(data.mobileAlerts || []);
+      setAlertProviders(
+        data.alertProviders || {
+          fast2smsConfigured: false,
+          twilioSmsConfigured: false,
+          twilioWhatsappConfigured: false,
+          metaWhatsappConfigured: false,
+        }
+      );
+      if (!wiServiceId && data.services.length) {
+        setWiServiceId(data.services[0].id);
+      }
+    } catch {
+      toast('Could not load admin data.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast, wiServiceId]);
+
+  useEffect(() => {
+    if (user?.role === 'admin') {
+      loadAdminData();
+    }
+  }, [user?.role, dbTick, loadAdminData]);
+
+  const today = getNowIST().date;
+  const kpis = useMemo(() => {
+    const todaysCount = bookings.filter(
+      (b) => b.date === today && b.status !== 'Cancelled' && b.status !== 'Rejected'
+    ).length;
+    const pendingCount = bookings.filter((b) => b.status === 'Pending').length;
+    const upiPending = bookings.filter((b) => b.paymentStatus === 'verification_pending').length;
+    const earnings = bookings
+      .filter((b) => b.paymentStatus === 'paid' || b.status === 'Completed')
+      .reduce((sum, b) => sum + b.finalAmount, 0);
+    return {todaysCount, pendingCount, upiPending, earnings};
+  }, [bookings, today]);
+
+  const wiService = allServices.find((s) => s.id === wiServiceId) || allServices[0];
+  const wiSlots = useMemo(() => {
+    if (!settings || !wiService) return [];
+    return buildSlotsForDate({
+      date: wiDate,
+      durationMinutes: wiService.durationMinutes,
+      settings,
+      bookings,
+      holidays,
+      blockedTimes,
+      allowPastForWalkIn: true,
+    }).slots.filter((s) => s.state === 'free');
+  }, [settings, wiService, wiDate, bookings, holidays, blockedTimes]);
+
+  const handleExcelDownload = async () => {
+    try {
+      const snapshot = await cloudApi.admin.exportSnapshot();
+      const fileName = downloadSalonExcelBackup(snapshot);
+      toast(`Downloaded ${fileName}`);
+    } catch {
+      toast('Could not generate Excel backup.', 'error');
+    }
+  };
+
+  const handleCreateWalkIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wiService || wiStartMin === null) {
+      toast('Choose an available slot for the walk-in guest.', 'error');
+      return;
+    }
+    setWiSaving(true);
+    try {
+      await cloudApi.admin.addWalkIn({
+        customerName: wiName,
+        customerMobile: wiMobile || '0000000000',
+        serviceId: wiService.id,
+        date: wiDate,
+        startMinutes: wiStartMin,
+        paymentMethod: wiMethod,
+      });
+      toast(`Walk-in added for ${wiName}.`);
+      setWalkInOpen(false);
+      setWiName('');
+      setWiMobile('');
+      setWiStartMin(null);
+      refreshAll();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Unable to add walk-in.', 'error');
+    } finally {
+      setWiSaving(false);
+    }
+  };
+
+  // Strict Admin guard
+  if (!user || user.role !== 'admin') {
+    return (
+      <div className="max-w-md mx-auto px-4 py-16 text-center space-y-5">
+        <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h1 className="text-2xl font-bold text-ink">Admin Access Only</h1>
+        <p className="text-sm text-ink-muted leading-relaxed">
+          The {settings?.brandName || 'Atul Salon'} Admin Portal is reserved for owner{' '}
+          {settings?.ownerName || 'Atul Tathe'}. Sign in with the Admin account to manage bookings,
+          services, UPI settings, and Excel backups.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/login?next=/admin')}
+          className="btn-primary px-6 py-3 text-sm min-h-[44px]"
+        >
+          Sign In with Google (Admin)
+        </button>
+      </div>
+    );
+  }
+
+  if (!settings) return null;
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-10 space-y-6">
+      {/* Admin Header matching screen_48672749.png */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl md:text-4xl font-bold text-ink">Admin Portal</h1>
+          <p className="text-xs md:text-sm text-ink-muted mt-1">
+            {settings.brandName} · Owner: {settings.ownerName} · Asia/Kolkata (IST)
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={handleExcelDownload}
+            className="btn-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs md:text-sm min-h-[42px] whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[var(--status-success)]" />
+            <span>Download Excel Backup</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setWiDate(today);
+              setWiStartMin(null);
+              setWalkInOpen(true);
+            }}
+            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs md:text-sm min-h-[42px] whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Walk-In</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="card-surface p-4 md:p-5">
+          <div className="text-xs text-ink-muted">Today's Appointments</div>
+          <div className="font-mono-num text-2xl md:text-3xl font-bold text-ink mt-1.5">
+            {kpis.todaysCount}
+          </div>
+        </div>
+        <div className="card-surface p-4 md:p-5">
+          <div className="text-xs text-ink-muted">Pending Requests</div>
+          <div className="font-mono-num text-2xl md:text-3xl font-bold text-accent mt-1.5">
+            {kpis.pendingCount}
+          </div>
+        </div>
+        <div className="card-surface p-4 md:p-5">
+          <div className="text-xs text-ink-muted">UPI Verifications</div>
+          <div className="font-mono-num text-2xl md:text-3xl font-bold text-[var(--status-warn)] mt-1.5">
+            {kpis.upiPending}
+          </div>
+        </div>
+        <div className="card-surface p-4 md:p-5">
+          <div className="text-xs text-ink-muted">Earnings</div>
+          <div className="font-mono-num text-2xl md:text-3xl font-bold text-[var(--status-success)] mt-1.5">
+            {formatCurrency(kpis.earnings, settings.currencySymbol)}
+          </div>
+        </div>
+      </div>
+
+      {/* Navigation Tabs matching screen_48672749.png */}
+      <div className="flex flex-wrap gap-2 pb-4 border-b border-token" role="tablist">
+        {[
+          {key: 'appointments' as const, label: 'Appointments'},
+          {key: 'catalog' as const, label: 'Services & Offers'},
+          {key: 'settings' as const, label: 'Hours, UPI & Rules'},
+          {key: 'records' as const, label: 'Customers, Payments & Gallery'},
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.key}
+            onClick={() => setTab(item.key)}
+            className={`px-4 py-2 rounded-xl text-xs md:text-[13px] font-semibold min-h-[40px] whitespace-nowrap transition-colors ${
+              tab === item.key
+                ? 'bg-accent'
+                : 'bg-surface border border-token text-ink-muted hover:text-ink hover:bg-elevated'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="space-y-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-28 rounded-2xl bg-elevated animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <>
+          {tab === 'appointments' && (
+            <AdminAppointmentsTab
+              bookings={bookings}
+              settings={settings}
+              holidays={holidays}
+              blockedTimes={blockedTimes}
+              toast={toast}
+              onRefresh={refreshAll}
+            />
+          )}
+          {tab === 'catalog' && (
+            <AdminCatalogTab
+              services={allServices}
+              offers={allOffers}
+              settings={settings}
+              toast={toast}
+              onRefresh={refreshAll}
+            />
+          )}
+          {tab === 'settings' && (
+            <AdminSettingsTab
+              settings={settings}
+              holidays={holidays}
+              blockedTimes={blockedTimes}
+              mobileAlerts={mobileAlerts}
+              alertProviders={alertProviders}
+              toast={toast}
+              onRefresh={refreshAll}
+            />
+          )}
+          {tab === 'records' && (
+            <AdminRecordsGalleryTab
+              customers={customers}
+              bookings={bookings}
+              gallery={allGallery}
+              settings={settings}
+              toast={toast}
+              onRefresh={refreshAll}
+            />
+          )}
+        </>
+      )}
+
+      {/* Add Walk-In Modal */}
+      <Modal
+        open={walkInOpen}
+        onClose={() => setWalkInOpen(false)}
+        title="Add Walk-In Guest"
+        subtitle="Blocks the chair immediately as Confirmed"
+      >
+        <form onSubmit={handleCreateWalkIn} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink block">Guest name *</label>
+              <input required value={wiName} onChange={(e) => setWiName(e.target.value)} placeholder="e.g. Mahesh Shinde" className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink block">Mobile (optional)</label>
+              <input value={wiMobile} onChange={(e) => setWiMobile(e.target.value)} placeholder="98xxxxxxxx" className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink block">Service</label>
+              <select
+                value={wiServiceId}
+                onChange={(e) => {
+                  setWiServiceId(e.target.value);
+                  setWiStartMin(null);
+                }}
+                className="input-token w-full px-3 py-2 text-sm min-h-[42px]"
+              >
+                {allServices
+                  .filter((s) => s.active)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({settings.currencySymbol}{s.price} · {s.durationMinutes}m)
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-ink block">Date</label>
+              <input
+                type="date"
+                required
+                value={wiDate}
+                onChange={(e) => {
+                  setWiDate(e.target.value);
+                  setWiStartMin(null);
+                }}
+                className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-ink">Free time slots (IST)</div>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+              {wiSlots.map((slot) => (
+                <button
+                  key={slot.startMinutes}
+                  type="button"
+                  onClick={() => setWiStartMin(slot.startMinutes)}
+                  className={`rounded-xl border px-2 py-2 text-xs font-mono-num font-semibold min-h-[38px] ${
+                    wiStartMin === slot.startMinutes
+                      ? 'bg-accent border-transparent'
+                      : 'bg-surface border-token text-ink hover:bg-elevated'
+                  }`}
+                >
+                  {slot.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-ink block">Payment method</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setWiMethod('cash')}
+                className={`rounded-xl border py-2 text-xs font-semibold ${
+                  wiMethod === 'cash' ? 'border-accent bg-accent-soft text-accent' : 'border-token bg-surface text-ink-muted'
+                }`}
+              >
+                Cash
+              </button>
+              <button
+                type="button"
+                onClick={() => setWiMethod('upi')}
+                className={`rounded-xl border py-2 text-xs font-semibold ${
+                  wiMethod === 'upi' ? 'border-accent bg-accent-soft text-accent' : 'border-token bg-surface text-ink-muted'
+                }`}
+              >
+                UPI
+              </button>
+            </div>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={() => setWalkInOpen(false)} className="btn-secondary flex-1 py-2.5 text-sm">Cancel</button>
+            <button type="submit" disabled={wiSaving || wiStartMin === null} className="btn-primary flex-1 py-2.5 text-sm">
+              {wiSaving ? 'Adding…' : 'Confirm Walk-In'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

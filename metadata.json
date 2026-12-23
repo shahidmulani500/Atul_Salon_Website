@@ -1,0 +1,6 @@
+{
+  "name": "Atul Salon",
+  "description": "Online slot booking, live availability, grooming services, and salon management for Atul Salon in Daund, Maharashtra.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
