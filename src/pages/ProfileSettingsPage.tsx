@@ -2,12 +2,13 @@ import React, {useState} from 'react';
 import {Bell, LogOut, Monitor, Moon, Palette, ShieldCheck, Sun} from 'lucide-react';
 import {PWAInstallButton} from '../components/PWAControls';
 import {ACCENT_OPTIONS, useApp} from '../context/AppContext';
+import {fmt, trAccent} from '../i18n/translations';
 import {formatFirebaseAuthError, resetPasswordWithEmail} from '../lib/firebase';
 import {cloudApi} from '../repositories/cloudApiRepo';
 import type {ThemeMode} from '../types/salon';
 
 export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
-  const {user, theme, setTheme, accent, setAccent, setUserSession, logout, toast, unreadCount} = useApp();
+  const {user, theme, setTheme, accent, setAccent, setUserSession, logout, toast, unreadCount, lang, t} = useApp();
 
   const [name, setName] = useState(user?.name || '');
   const [mobile, setMobile] = useState(user?.mobile || '');
@@ -59,9 +60,9 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
   };
 
   const themeChoices: Array<{key: ThemeMode; label: string; icon: React.FC<{className?: string}>}> = [
-    {key: 'light', label: 'Light', icon: Sun},
-    {key: 'dark', label: 'Dark', icon: Moon},
-    {key: 'system', label: 'System', icon: Monitor},
+    {key: 'light', label: t.profile.light, icon: Sun},
+    {key: 'dark', label: t.profile.dark, icon: Moon},
+    {key: 'system', label: t.profile.system, icon: Monitor},
   ];
 
   return (
@@ -69,7 +70,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-accent capitalize">
-            {user.role === 'admin' ? 'Owner / Admin Account' : 'Customer Account'}
+            {user.role === 'admin' ? t.profile.ownerAccount : t.profile.customerAccount}
           </p>
           <h1 className="text-3xl font-bold text-ink mt-1">{user.name}</h1>
         </div>
@@ -80,7 +81,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
             className="btn-secondary inline-flex items-center gap-2 px-4 py-2 text-xs min-h-[40px]"
           >
             <Bell className="w-4 h-4 text-accent" />
-            <span>Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}</span>
+            <span>{t.nav.notifications}{unreadCount > 0 ? ` (${unreadCount})` : ''}</span>
           </button>
           <PWAInstallButton compact />
           <button
@@ -92,7 +93,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
             className="btn-secondary inline-flex items-center gap-2 px-4 py-2 text-xs min-h-[40px] text-[var(--status-danger)]"
           >
             <LogOut className="w-4 h-4" />
-            <span>Sign Out</span>
+            <span>{t.common.signOut}</span>
           </button>
         </div>
       </div>
@@ -100,10 +101,10 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Profile Details */}
         <form onSubmit={handleSaveProfile} className="card-surface p-5 md:p-6 space-y-4">
-          <h2 className="font-sans text-base font-bold text-ink">Profile Details</h2>
+          <h2 className="font-sans text-base font-bold text-ink">{t.profile.profileDetails}</h2>
           <div className="space-y-1.5">
             <label htmlFor="prof-name" className="block text-xs font-semibold text-ink">
-              Full name
+              {t.profile.fullName}
             </label>
             <input
               id="prof-name"
@@ -116,7 +117,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
           </div>
           <div className="space-y-1.5">
             <label htmlFor="prof-mobile" className="block text-xs font-semibold text-ink">
-              Mobile number
+              {t.profile.mobileNumber}
             </label>
             <input
               id="prof-mobile"
@@ -129,7 +130,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
           </div>
           <div className="space-y-1.5">
             <label htmlFor="prof-email" className="block text-xs font-semibold text-ink">
-              Email address
+              {t.profile.emailAddress}
             </label>
             <input
               id="prof-email"
@@ -142,10 +143,10 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
           </div>
           <p className="text-[11px] text-ink-muted flex items-start gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
-            <span>Only your first name ({user.firstName}) appears on the live slot board.</span>
+            <span>{fmt(t.profile.privacyLine, {name: user.firstName})}</span>
           </p>
           <button type="submit" disabled={savingProfile} className="btn-primary w-full py-2.5 text-sm min-h-[42px]">
-            {savingProfile ? 'Saving…' : 'Save Profile'}
+            {savingProfile ? t.profile.saving : t.profile.saveProfile}
           </button>
         </form>
 
@@ -153,11 +154,11 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
         <div className="card-surface p-5 md:p-6 space-y-5">
           <div className="flex items-center gap-2">
             <Palette className="w-4 h-4 text-accent" />
-            <h2 className="font-sans text-base font-bold text-ink">Appearance</h2>
+            <h2 className="font-sans text-base font-bold text-ink">{t.profile.appearance}</h2>
           </div>
 
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-ink-muted">Theme Mode</div>
+            <div className="text-xs font-semibold text-ink-muted">{t.profile.themeMode}</div>
             <div className="grid grid-cols-3 gap-2">
               {themeChoices.map((c) => {
                 const Icon = c.icon;
@@ -182,7 +183,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
           </div>
 
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-ink-muted">Accent Colour</div>
+            <div className="text-xs font-semibold text-ink-muted">{t.profile.accentColour}</div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {ACCENT_OPTIONS.map((opt) => {
                 const active = accent === opt.key;
@@ -201,7 +202,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
                       className="w-4 h-4 rounded-full shrink-0 border border-black/10"
                       style={{backgroundColor: opt.lightHex}}
                     />
-                    <span className="truncate">{opt.label}</span>
+                    <span className="truncate">{trAccent(opt.key, opt.label, lang)}</span>
                   </button>
                 );
               })}
@@ -211,25 +212,25 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
 
         {/* Notifications Preferences */}
         <div className="card-surface p-5 md:p-6 space-y-4">
-          <h2 className="font-sans text-base font-bold text-ink">Notification Preferences</h2>
+          <h2 className="font-sans text-base font-bold text-ink">{t.profile.notifPrefs}</h2>
           <div className="divide-y divide-[var(--border)]">
             {[
               {
                 key: 'bookingUpdates' as const,
-                title: 'Booking updates',
-                desc: 'Confirmations, rejections, and schedule changes.',
+                title: t.profile.bookingUpdates,
+                desc: t.profile.bookingUpdatesDesc,
                 checked: bookingUpdates,
               },
               {
                 key: 'reminders' as const,
-                title: 'Appointment reminders',
-                desc: 'Helpful reminders before your chair time.',
+                title: t.profile.reminders,
+                desc: t.profile.remindersDesc,
                 checked: reminders,
               },
               {
                 key: 'offers' as const,
-                title: 'Salon offers & codes',
-                desc: 'Discounts like ATUL20 on grooming combos.',
+                title: t.profile.offersPref,
+                desc: t.profile.offersPrefDesc,
                 checked: offersPref,
               },
             ].map((row) => (
@@ -251,10 +252,8 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
 
         {/* Sign-in Security */}
         <div className="card-surface p-5 md:p-6 space-y-4">
-          <h2 className="font-sans text-base font-bold text-ink">Sign-In Security</h2>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            If you signed up with email and password, send yourself a reset link anytime. If you use Google sign-in, manage security inside your Google account.
-          </p>
+          <h2 className="font-sans text-base font-bold text-ink">{t.profile.signInSecurity}</h2>
+          <p className="text-xs text-ink-muted leading-relaxed">{t.profile.securityDesc}</p>
           <div className="space-y-2.5">
             <button
               type="button"
@@ -272,7 +271,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
               }}
               className="btn-primary w-full py-2.5 text-sm min-h-[42px]"
             >
-              Send Password Reset Email
+              {t.profile.sendResetEmail}
             </button>
             <a
               href="https://myaccount.google.com/security"
@@ -280,7 +279,7 @@ export const ProfileSettingsPage: React.FC<{navigate: (to: string) => void}> = (
               rel="noopener noreferrer"
               className="btn-secondary inline-flex items-center justify-center w-full py-2.5 text-sm min-h-[42px]"
             >
-              Open Google Account Security
+              {t.profile.openGoogleSecurity}
             </a>
           </div>
         </div>

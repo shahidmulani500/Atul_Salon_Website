@@ -16,7 +16,7 @@ import {PrivacyPage} from './pages/PrivacyPage';
 import {ProfileSettingsPage} from './pages/ProfileSettingsPage';
 
 const AppContent: React.FC = () => {
-  const {booting} = useApp();
+  const {booting, t} = useApp();
   const {route, search, navigate} = useRouter();
   const nextPath = search.get('next') || undefined;
 
@@ -31,7 +31,7 @@ const AppContent: React.FC = () => {
               className="w-full h-full object-contain"
             />
           </div>
-          <p className="text-xs text-ink-muted font-medium">Loading Atul Salon…</p>
+          <p className="text-xs text-ink-muted font-medium">{t.common.loadingSalon}</p>
         </div>
       </div>
     );
@@ -80,7 +80,9 @@ const AppContent: React.FC = () => {
 
   return (
     <AppShell route={route} navigate={navigate}>
-      {view}
+      <div key={route} className="animate-page-in">
+        {view}
+      </div>
       <Footer route={route} navigate={navigate} />
       <OfflineIndicator />
     </AppShell>

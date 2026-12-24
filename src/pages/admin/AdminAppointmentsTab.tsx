@@ -1,5 +1,13 @@
 import React, {useMemo, useState} from 'react';
 import {Modal} from '../../components/Modal';
+import {useApp} from '../../context/AppContext';
+import {
+  fmt,
+  formatMinutesLabel,
+  trBreakLabel,
+  trServiceName,
+  trStatus,
+} from '../../i18n/translations';
 import {
   addDaysToDateStr,
   buildSlotsForDate,
@@ -49,6 +57,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
   toast,
   onRefresh,
 }) => {
+  const {lang, t} = useApp();
   const today = getNowIST().date;
   const [filter, setFilter] = useState<'all' | 'pending' | 'today' | 'upi' | 'completed'>('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -123,16 +132,16 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           {[
-            {key: 'all' as const, label: `All (${bookings.length})`},
-            {key: 'pending' as const, label: `Pending (${bookings.filter((b) => b.status === 'Pending').length})`},
-            {key: 'today' as const, label: `Today (${bookings.filter((b) => b.date === today).length})`},
+            {key: 'all' as const, label: `${t.common.all} (${bookings.length})`},
+            {key: 'pending' as const, label: `${t.common.pending} (${bookings.filter((b) => b.status === 'Pending').length})`},
+            {key: 'today' as const, label: `${t.common.today} (${bookings.filter((b) => b.date === today).length})`},
             {
               key: 'upi' as const,
-              label: `UPI Pending (${bookings.filter((b) => b.paymentStatus === 'verification_pending').length})`,
+              label: `${lang === 'mr' ? 'UPI बाकी' : 'UPI Pending'} (${bookings.filter((b) => b.paymentStatus === 'verification_pending').length})`,
             },
             {
               key: 'completed' as const,
-              label: `Completed (${bookings.filter((b) => b.status === 'Completed').length})`,
+              label: `${trStatus('Completed', lang)} (${bookings.filter((b) => b.status === 'Completed').length})`,
             },
           ].map((f) => (
             <button
@@ -154,14 +163,14 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
           type="search"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Search name, mobile, UTR…"
+          placeholder={t.admin.searchAppointments}
           className="input-token px-3.5 py-2 text-xs min-h-[38px] md:w-60"
         />
       </div>
 
       {filtered.length === 0 ? (
         <div className="card-surface p-10 text-center text-sm text-ink-muted">
-          No appointments match this filter.
+          {t.admin.noAppointments}
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -174,27 +183,27 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-sans text-base font-bold text-ink">{b.customerName}</h3>
                       <span className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${statusPill(b.status)}`}>
-                        {b.status}
+                        {trStatus(b.status, lang)}
                       </span>
                       {b.paymentStatus === 'verification_pending' && (
                         <span className="status-warn px-2 py-0.5 rounded-lg text-[11px] font-semibold">
-                          Verification pending
+                          {t.bookings.verificationPending}
                         </span>
                       )}
                       {b.paymentStatus === 'paid' && (
                         <span className="status-success px-2 py-0.5 rounded-lg text-[11px] font-semibold">
-                          Paid ({b.paymentMethod.toUpperCase()})
+                          {t.bookings.paid} ({b.paymentMethod.toUpperCase()})
                         </span>
                       )}
                       {b.isWalkIn && (
                         <span className="bg-elevated text-ink-muted px-2 py-0.5 rounded-lg text-[11px] font-semibold">
-                          Walk-In
+                          {lang === 'mr' ? 'वॉक-इन' : 'Walk-In'}
                         </span>
                       )}
                     </div>
 
                     <p className="text-sm text-ink">
-                      {b.serviceName} ·{' '}
+                      {trServiceName(b.serviceName, lang)} ·{' '}
                       <span className="font-mono-num font-semibold text-accent">
                         {formatCurrency(b.finalAmount, settings.currencySymbol)}
                       </span>
@@ -206,16 +215,16 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                     </p>
 
                     <p className="text-xs font-mono-num text-ink-muted leading-relaxed">
-                      {formatDateReadable(b.date)} · {formatMinutesTo12h(b.startMinutes)} –{' '}
-                      {formatMinutesTo12h(b.endMinutes)} · Mobile: {b.customerMobile || '—'}
+                      {formatDateReadable(b.date)} · {formatMinutesLabel(formatMinutesTo12h(b.startMinutes), lang)} –{' '}
+                      {formatMinutesLabel(formatMinutesTo12h(b.endMinutes), lang)} · {lang === 'mr' ? 'मोबाईल' : 'Mobile'}: {b.customerMobile || '—'}
                       {b.utrNumber ? ` · UTR: ${b.utrNumber}` : ''}
                     </p>
                     {b.notes && (
-                      <p className="text-xs text-ink-muted">Note: {b.notes}</p>
+                      <p className="text-xs text-ink-muted">{lang === 'mr' ? 'सूचना' : 'Note'}: {b.notes}</p>
                     )}
                     {b.rejectionReason && (
                       <p className="text-xs text-[var(--status-danger)]">
-                        Rejection reason: {b.rejectionReason}
+                        {lang === 'mr' ? 'नाकारण्याचे कारण' : 'Rejection reason'}: {b.rejectionReason}
                       </p>
                     )}
                   </div>
@@ -239,7 +248,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       }
                       className="px-4 py-2 rounded-xl text-xs font-semibold min-h-[38px] bg-[#0F9668] text-white hover:opacity-90 disabled:opacity-50"
                     >
-                      Accept
+                      {t.admin.accept}
                     </button>
                   )}
 
@@ -253,7 +262,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       }}
                       className="px-4 py-2 rounded-xl text-xs font-semibold min-h-[38px] bg-[#DC2626] text-white hover:opacity-90 disabled:opacity-50"
                     >
-                      Reject
+                      {t.admin.reject}
                     </button>
                   )}
 
@@ -268,7 +277,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       }}
                       className="btn-secondary px-4 py-2 text-xs min-h-[38px]"
                     >
-                      Reschedule
+                      {t.admin.reschedule}
                     </button>
                   )}
 
@@ -285,7 +294,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       }
                       className="btn-primary px-4 py-2 text-xs min-h-[38px]"
                     >
-                      Verify UPI Payment
+                      {t.admin.verifyUpi}
                     </button>
                   )}
 
@@ -303,7 +312,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                         }
                         className="btn-secondary px-4 py-2 text-xs min-h-[38px] text-[var(--status-success)]"
                       >
-                        Complete
+                        {t.admin.complete}
                       </button>
                       <button
                         type="button"
@@ -317,7 +326,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                         }
                         className="btn-secondary px-4 py-2 text-xs min-h-[38px] text-[var(--status-danger)]"
                       >
-                        No-show
+                        {t.admin.noShow}
                       </button>
                     </>
                   )}
@@ -338,7 +347,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                         }
                         className="btn-secondary px-4 py-2 text-xs min-h-[38px]"
                       >
-                        Mark Cash Paid
+                        {t.admin.markCashPaid}
                       </button>
                     )}
                 </div>
@@ -352,27 +361,27 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
       <Modal
         open={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
-        title="Reject Booking"
-        subtitle={rejectTarget ? `${rejectTarget.customerName} · ${rejectTarget.serviceName}` : undefined}
+        title={lang === 'mr' ? 'बुकिंग नाकारा' : 'Reject Booking'}
+        subtitle={rejectTarget ? `${rejectTarget.customerName} · ${trServiceName(rejectTarget.serviceName, lang)}` : undefined}
         maxWidthClass="max-w-sm"
       >
         <div className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="reject-reason" className="block text-xs font-semibold text-ink">
-              Reason (shown to customer) *
+              {lang === 'mr' ? 'कारण (ग्राहकाला दिसेल) *' : 'Reason (shown to customer) *'}
             </label>
             <textarea
               id="reject-reason"
               rows={3}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="e.g. Slot temporarily unavailable due to power maintenance."
+              placeholder={lang === 'mr' ? 'उदा. देखभालीमुळे स्लॉट उपलब्ध नाही.' : 'e.g. Slot temporarily unavailable due to power maintenance.'}
               className="input-token w-full px-3 py-2 text-sm"
             />
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => setRejectTarget(null)} className="btn-secondary flex-1 py-2.5 text-sm">
-              Cancel
+              {t.common.cancel}
             </button>
             <button
               type="button"
@@ -388,7 +397,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
               }}
               className="flex-1 py-2.5 text-sm font-semibold rounded-xl bg-[#DC2626] text-white disabled:opacity-50"
             >
-              Confirm Reject
+              {lang === 'mr' ? 'नकार निश्चित करा' : 'Confirm Reject'}
             </button>
           </div>
         </div>
@@ -398,14 +407,14 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
       <Modal
         open={Boolean(rescheduleTarget)}
         onClose={() => setRescheduleTarget(null)}
-        title="Reschedule Appointment"
-        subtitle={rescheduleTarget ? `${rescheduleTarget.customerName} · ${rescheduleTarget.serviceName}` : undefined}
+        title={t.bookings.rescheduleTitle}
+        subtitle={rescheduleTarget ? `${rescheduleTarget.customerName} · ${trServiceName(rescheduleTarget.serviceName, lang)}` : undefined}
       >
         {rescheduleTarget && (
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="adm-resched-date" className="block text-xs font-semibold text-ink">
-                Date
+                {t.book.date}
               </label>
               <select
                 id="adm-resched-date"
@@ -418,7 +427,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
               >
                 {dateOptions.map((d) => (
                   <option key={d} value={d}>
-                    {formatDateReadable(d)} {d === today ? '(Today)' : ''}
+                    {formatDateReadable(d)} {d === today ? `(${t.common.today})` : ''}
                   </option>
                 ))}
               </select>
@@ -427,7 +436,10 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
               const brk = getLunchBreakInfo(settings);
               return brk.enabled ? (
                 <p className="text-[11px] text-ink-muted">
-                  {formatTimeRangeHHMM(brk.startTime, brk.endTime)} is reserved for {brk.label}.
+                  {fmt(t.bookings.breakReserved, {
+                    range: formatMinutesLabel(formatTimeRangeHHMM(brk.startTime, brk.endTime), lang),
+                    label: trBreakLabel(brk.label, lang),
+                  })}
                 </p>
               ) : null;
             })()}
@@ -443,13 +455,13 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       : 'bg-surface border-token text-ink hover:bg-elevated'
                   }`}
                 >
-                  {slot.label}
+                  {formatMinutesLabel(slot.label, lang)}
                 </button>
               ))}
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setRescheduleTarget(null)} className="btn-secondary flex-1 py-2.5 text-sm">
-                Close
+                {t.common.close}
               </button>
               <button
                 type="button"
@@ -470,7 +482,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                 }}
                 className="btn-primary flex-1 py-2.5 text-sm"
               >
-                Save New Time
+                {t.bookings.confirmNewTime}
               </button>
             </div>
           </div>

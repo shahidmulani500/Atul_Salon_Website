@@ -13,6 +13,14 @@ import {
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
 import {
+  fmt,
+  formatMinutesLabel,
+  trBreakLabel,
+  trCategory,
+  trOwner,
+  trServiceName,
+} from '../i18n/translations';
+import {
   addDaysToDateStr,
   buildSlotsForDate,
   formatCurrency,
@@ -35,7 +43,7 @@ export const BookPage: React.FC<{
   search: URLSearchParams;
   navigate: (to: string) => void;
 }> = ({search, navigate}) => {
-  const {settings, services, offers, holidays, user, toast, dbTick} = useApp();
+  const {settings, services, offers, holidays, user, toast, dbTick, lang, t} = useApp();
 
   const today = useMemo(() => getNowIST().date, []);
   const dateOptions = useMemo(
@@ -279,21 +287,21 @@ export const BookPage: React.FC<{
       return;
     }
     if (!selectedService || selectedStartMin === null) {
-      setSubmitError('Please choose a free time slot to continue.');
+      setSubmitError(t.book.chooseFreeErr);
       return;
     }
     const digits = customerMobile.replace(/\D/g, '');
     if (digits.length > 0 && !/^[6-9]\d{9}$/.test(digits)) {
-      setSubmitError('Please enter a valid 10-digit Indian mobile number.');
+      setSubmitError(t.book.invalidMobileErr);
       return;
     }
     if (paymentMethod === 'upi') {
       if (!upiEnabled) {
-        setSubmitError('UPI payments are currently switched off. Please pay cash at the salon.');
+        setSubmitError(t.book.upiOffErr);
         return;
       }
       if (utrNumber.trim().length < 6) {
-        setSubmitError('Please enter your UPI UTR / reference number (at least 6 characters).');
+        setSubmitError(t.book.utrErr);
         return;
       }
     }
@@ -316,15 +324,17 @@ export const BookPage: React.FC<{
       setSelectedStartMin(null);
       setUtrNumber('');
       setNotes('');
-      toast('Booking saved! Salon owner has been notified.');
+      toast(t.book.bookingSavedToast);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to complete booking.');
+      setSubmitError(err instanceof Error ? err.message : t.common.error);
     } finally {
       setSubmitting(false);
     }
   };
 
   if (!settings) return null;
+
+  const ownerLabel = trOwner(settings.ownerName, lang);
 
   if (confirmedBooking) {
     return (
@@ -335,41 +345,40 @@ export const BookPage: React.FC<{
           </div>
           <div className="space-y-1.5">
             <h1 className="text-2xl md:text-3xl font-bold text-ink">
-              Slot Request Held
+              {t.book.slotHeldTitle}
             </h1>
             <p className="text-sm text-ink-muted">
-              Reference <span className="font-mono-num text-ink font-semibold">{confirmedBooking.reference}</span>.
-              Your slot is <strong className="text-ink">Pending</strong> and held until {settings.ownerName} confirms it.
+              {fmt(t.book.slotHeldSub, {ref: confirmedBooking.reference, owner: ownerLabel})}
             </p>
           </div>
 
           <div className="bg-elevated border border-token rounded-xl p-4 text-left space-y-2.5 text-sm">
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">Service</span>
-              <span className="font-semibold text-ink">{confirmedBooking.serviceName}</span>
+              <span className="text-ink-muted">{t.book.service}</span>
+              <span className="font-semibold text-ink">{trServiceName(confirmedBooking.serviceName, lang)}</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">Date</span>
+              <span className="text-ink-muted">{t.book.date}</span>
               <span className="font-mono-num text-ink">{formatDateLong(confirmedBooking.date)}</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">Time (IST)</span>
+              <span className="text-ink-muted">{t.book.timeIst}</span>
               <span className="font-mono-num text-ink">
-                {formatMinutesTo12h(confirmedBooking.startMinutes)} – {formatMinutesTo12h(confirmedBooking.endMinutes)}
+                {formatMinutesLabel(formatMinutesTo12h(confirmedBooking.startMinutes), lang)} – {formatMinutesLabel(formatMinutesTo12h(confirmedBooking.endMinutes), lang)}
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">Amount</span>
+              <span className="text-ink-muted">{t.book.amount}</span>
               <span className="font-mono-num font-bold text-accent">
                 {formatCurrency(confirmedBooking.finalAmount, settings.currencySymbol)}
               </span>
             </div>
             <div className="flex justify-between gap-2 pt-2 border-t border-token">
-              <span className="text-ink-muted">Payment</span>
+              <span className="text-ink-muted">{t.book.payment}</span>
               <span className="font-medium text-ink">
                 {confirmedBooking.paymentMethod === 'upi'
-                  ? `UPI · Verification pending`
-                  : 'Cash at salon'}
+                  ? t.book.upiPendingLabel
+                  : t.book.cashAtSalon}
               </span>
             </div>
             {confirmedBooking.utrNumber && (
@@ -386,14 +395,14 @@ export const BookPage: React.FC<{
               onClick={() => navigate('/bookings')}
               className="btn-primary flex-1 py-3 text-sm min-h-[44px]"
             >
-              View My Bookings
+              {t.book.viewMyBookings}
             </button>
             <button
               type="button"
               onClick={() => setConfirmedBooking(null)}
               className="btn-secondary flex-1 py-3 text-sm min-h-[44px]"
             >
-              Book Another Slot
+              {t.book.bookAnother}
             </button>
           </div>
         </div>
@@ -405,11 +414,12 @@ export const BookPage: React.FC<{
     <div className="max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-10 space-y-8">
       {/* Header */}
       <div className="space-y-1.5">
-        <p className="text-xs font-medium text-accent">Live Chair Availability · Asia/Kolkata (IST)</p>
-        <h1 className="text-3xl md:text-4xl font-bold text-ink">Book a Slot</h1>
+        <p className="text-xs font-medium text-accent">{t.book.kicker}</p>
+        <h1 className="text-3xl md:text-4xl font-bold text-ink">{t.book.title}</h1>
         <p className="text-sm text-ink-muted max-w-2xl">
-          Pick your service, choose a date, and view real-time availability. New requests stay{' '}
-          <strong className="text-ink">Pending</strong> and hold the full service duration until accepted or rejected.
+          {t.book.subtitlePrefix}
+          <strong className="text-ink">{t.common.pending}</strong>
+          {t.book.subtitleSuffix}
         </p>
       </div>
 
@@ -419,10 +429,10 @@ export const BookPage: React.FC<{
           {/* Step 1: Service Picker */}
           <section className="card-surface p-5 md:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-sans text-base font-bold text-ink">1. Select Service</h2>
+              <h2 className="font-sans text-base font-bold text-ink">{t.book.step1}</h2>
               {selectedService && (
                 <span className="font-mono-num text-xs text-ink-muted">
-                  Blocks {selectedService.durationMinutes} min
+                  {fmt(t.book.blocksDuration, {min: selectedService.durationMinutes})}
                 </span>
               )}
             </div>
@@ -443,15 +453,15 @@ export const BookPage: React.FC<{
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-sans text-sm font-bold text-ink leading-snug">
-                        {srv.name}
+                        {trServiceName(srv.name, lang)}
                       </span>
                       <span className="font-mono-num text-sm font-bold text-accent shrink-0">
                         {formatCurrency(srv.price, settings.currencySymbol)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-ink-muted">
-                      <span>{srv.category}</span>
-                      <span className="font-mono-num">{srv.durationMinutes} min</span>
+                      <span>{trCategory(srv.category, lang)}</span>
+                      <span className="font-mono-num">{srv.durationMinutes} {t.common.min}</span>
                     </div>
                   </button>
                 );
@@ -462,7 +472,7 @@ export const BookPage: React.FC<{
           {/* Step 2: Date Picker */}
           <section className="card-surface p-5 md:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-sans text-base font-bold text-ink">2. Choose Date</h2>
+              <h2 className="font-sans text-base font-bold text-ink">{t.book.step2}</h2>
               <span className="text-xs text-ink-muted">{formatDateLong(selectedDate)}</span>
             </div>
 
@@ -483,11 +493,11 @@ export const BookPage: React.FC<{
                     }`}
                   >
                     <div className={`text-[11px] font-medium ${active ? 'opacity-90' : 'text-ink-muted'}`}>
-                      {d === today ? 'Today' : chip.weekday}
+                      {d === today ? t.common.today : chip.weekday}
                     </div>
                     <div className="font-mono-num text-base font-bold mt-0.5">{chip.day}</div>
                     <div className={`text-[10px] ${active ? 'opacity-85' : 'text-ink-muted'}`}>
-                      {isHoliday ? 'Closed' : chip.month}
+                      {isHoliday ? t.common.closed : chip.month}
                     </div>
                   </button>
                 );
@@ -500,25 +510,27 @@ export const BookPage: React.FC<{
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="font-sans text-base font-bold text-ink">
-                  3. Live Slot Board
+                  {t.book.step3}
                 </h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  Showing <strong className="text-ink">{freeCount} free</strong> slot{freeCount === 1 ? '' : 's'} for{' '}
-                  {selectedService?.durationMinutes} min service. First names only are shown for privacy.
+                  {fmt(t.book.showingFree, {
+                    count: freeCount,
+                    min: selectedService?.durationMinutes || 30,
+                  })}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
                 <span>
                   <span className="inline-block w-2 h-2 rounded-sm border border-token bg-surface mr-1 align-middle" />
-                  Free
+                  {t.common.free}
                 </span>
                 <span>
                   <span className="inline-block w-2 h-2 rounded-sm bg-[var(--status-warn)] mr-1 align-middle" />
-                  Pending
+                  {t.common.pending}
                 </span>
                 <span>
                   <span className="inline-block w-2 h-2 rounded-sm bg-[var(--status-danger)] mr-1 align-middle" />
-                  Booked
+                  {t.common.booked}
                 </span>
               </div>
             </div>
@@ -531,12 +543,12 @@ export const BookPage: React.FC<{
               </div>
             ) : slotResult.holiday ? (
               <div className="rounded-xl bg-elevated border border-token p-6 text-center space-y-1.5">
-                <p className="text-sm font-semibold text-ink">Salon Closed on This Date</p>
-                <p className="text-xs text-ink-muted">{slotResult.holiday.reason}. Please choose another day.</p>
+                <p className="text-sm font-semibold text-ink">{t.book.salonClosedTitle}</p>
+                <p className="text-xs text-ink-muted">{fmt(t.book.salonClosedSub, {reason: slotResult.holiday.reason})}</p>
               </div>
             ) : visibleSlots.length === 0 ? (
               <div className="rounded-xl bg-elevated border border-token p-6 text-center">
-                <p className="text-sm text-ink-muted">No time slots available on this date.</p>
+                <p className="text-sm text-ink-muted">{t.book.noSlots}</p>
               </div>
             ) : (
               <div className="space-y-5">
@@ -549,30 +561,30 @@ export const BookPage: React.FC<{
 
                         let toneClass =
                           'bg-surface border-token text-ink hover:border-accent hover:bg-accent-soft';
-                        let statusLabel = 'Free';
+                        let statusLabel = t.common.free;
 
                         if (isSelected) {
                           toneClass = 'bg-accent border-transparent shadow-sm';
-                          statusLabel = 'Selected';
+                          statusLabel = t.common.selected;
                         } else if (slot.state === 'pending') {
                           toneClass = 'status-warn border-transparent opacity-90 cursor-not-allowed';
                           statusLabel = slot.occupantFirstName
-                            ? `Pending · ${slot.occupantFirstName}`
-                            : 'Pending';
+                            ? `${t.common.pending} · ${slot.occupantFirstName}`
+                            : t.common.pending;
                         } else if (slot.state === 'booked') {
                           toneClass = 'status-danger border-transparent opacity-85 cursor-not-allowed';
                           statusLabel = slot.occupantFirstName
-                            ? `Booked · ${slot.occupantFirstName}`
-                            : 'Booked';
+                            ? `${t.common.booked} · ${slot.occupantFirstName}`
+                            : t.common.booked;
                         } else if (slot.state === 'blocked') {
                           toneClass = 'bg-elevated border-token text-ink-muted opacity-75 cursor-not-allowed';
-                          statusLabel = slot.reason || 'Blocked';
+                          statusLabel = slot.reason || t.common.blocked;
                         } else if (slot.state === 'past') {
                           toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
-                          statusLabel = 'Past';
+                          statusLabel = t.common.past;
                         } else if (slot.state === 'exceeds_close') {
                           toneClass = 'bg-elevated border-token text-ink-muted opacity-55 cursor-not-allowed';
-                          statusLabel = 'Past closing';
+                          statusLabel = t.common.pastClosing;
                         }
 
                         return (
@@ -584,7 +596,7 @@ export const BookPage: React.FC<{
                             className={`rounded-xl border px-3 py-2.5 text-left transition-all min-h-[58px] flex flex-col justify-center ${toneClass}`}
                           >
                             <span className="font-mono-num text-[13px] font-bold leading-tight">
-                              {slot.label}
+                              {formatMinutesLabel(slot.label, lang)}
                             </span>
                             <span className="text-[11px] leading-tight mt-0.5 truncate opacity-90">
                               {statusLabel}
@@ -604,9 +616,9 @@ export const BookPage: React.FC<{
                       {morningSlots.length > 0 && (
                         <div className="space-y-2.5">
                           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ink-muted">
-                            <span>Morning Session</span>
+                            <span>{t.book.morningSession}</span>
                             <span className="font-mono-num">
-                              {formatMinutesTo12h(slotResult.openMin)} – {formatMinutesTo12h(activeBreak.startMinutes)}
+                              {formatMinutesLabel(formatMinutesTo12h(slotResult.openMin), lang)} – {formatMinutesLabel(formatMinutesTo12h(activeBreak.startMinutes), lang)}
                             </span>
                           </div>
                           {renderSlotGrid(morningSlots)}
@@ -619,23 +631,23 @@ export const BookPage: React.FC<{
                             <Coffee className="w-4 h-4" />
                           </span>
                           <div className="min-w-0">
-                            <div className="text-xs font-bold text-ink">{activeBreak.label}</div>
+                            <div className="text-xs font-bold text-ink">{trBreakLabel(activeBreak.label, lang)}</div>
                             <div className="text-[11px] text-ink-muted">
-                              Salon break — bookings pause and resume after rest time.
+                              {t.book.breakSub}
                             </div>
                           </div>
                         </div>
                         <span className="font-mono-num text-xs font-semibold text-accent whitespace-nowrap pl-10 sm:pl-0">
-                          {formatTimeRangeHHMM(activeBreak.startTime, activeBreak.endTime)}
+                          {formatMinutesLabel(formatTimeRangeHHMM(activeBreak.startTime, activeBreak.endTime), lang)}
                         </span>
                       </div>
 
                       {eveningSlots.length > 0 && (
                         <div className="space-y-2.5">
                           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ink-muted">
-                            <span>Evening Session</span>
+                            <span>{t.book.eveningSession}</span>
                             <span className="font-mono-num">
-                              {formatMinutesTo12h(activeBreak.endMinutes)} – {formatMinutesTo12h(slotResult.closeMin)}
+                              {formatMinutesLabel(formatMinutesTo12h(activeBreak.endMinutes), lang)} – {formatMinutesLabel(formatMinutesTo12h(slotResult.closeMin), lang)}
                             </span>
                           </div>
                           {renderSlotGrid(eveningSlots)}
@@ -649,10 +661,7 @@ export const BookPage: React.FC<{
 
             <div className="flex items-start gap-2 text-xs text-ink-muted pt-1">
               <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-              <span>
-                Only first names appear for occupied slots. Mobile numbers, emails, and payment
-                records remain private.
-              </span>
+              <span>{t.book.privacyNote}</span>
             </div>
           </section>
         </div>
@@ -660,33 +669,34 @@ export const BookPage: React.FC<{
         {/* Right: Summary, Offer, Payment & Confirm */}
         <aside className="lg:col-span-4 lg:sticky lg:top-[88px]">
           <div className="card-surface p-5 md:p-6 space-y-5">
-            <h2 className="font-sans text-base font-bold text-ink">Booking Summary</h2>
+            <h2 className="font-sans text-base font-bold text-ink">{t.book.summary}</h2>
 
             <div className="space-y-2.5 text-sm border-b border-token pb-4">
               <div className="flex justify-between gap-2">
-                <span className="text-ink-muted">Service</span>
+                <span className="text-ink-muted">{t.book.service}</span>
                 <span className="font-semibold text-ink text-right">
-                  {selectedService?.name || '—'}
+                  {selectedService ? trServiceName(selectedService.name, lang) : '—'}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-ink-muted">Duration</span>
+                <span className="text-ink-muted">{t.book.duration}</span>
                 <span className="font-mono-num text-ink">
-                  {selectedService ? `${selectedService.durationMinutes} min` : '—'}
+                  {selectedService ? `${selectedService.durationMinutes} ${t.common.min}` : '—'}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-ink-muted">Date</span>
+                <span className="text-ink-muted">{t.book.date}</span>
                 <span className="font-mono-num text-ink">{selectedDate}</span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-ink-muted">Slot (IST)</span>
+                <span className="text-ink-muted">{t.book.slotIst}</span>
                 <span className="font-mono-num text-ink text-right">
                   {selectedStartMin !== null && selectedService
-                    ? `${formatMinutesTo12h(selectedStartMin)} – ${formatMinutesTo12h(
-                        selectedStartMin + selectedService.durationMinutes
+                    ? `${formatMinutesLabel(formatMinutesTo12h(selectedStartMin), lang)} – ${formatMinutesLabel(
+                        formatMinutesTo12h(selectedStartMin + selectedService.durationMinutes),
+                        lang
                       )}`
-                    : 'Not selected'}
+                    : t.book.notSelected}
                 </span>
               </div>
             </div>
@@ -695,7 +705,7 @@ export const BookPage: React.FC<{
             <div className="space-y-2 border-b border-token pb-4">
               <label htmlFor="offer-code" className="text-xs font-semibold text-ink flex items-center gap-1.5">
                 <Tag className="w-3.5 h-3.5 text-accent" />
-                <span>Offer Code</span>
+                <span>{t.book.offerCode}</span>
               </label>
               <div className="flex gap-2">
                 <input
@@ -711,7 +721,7 @@ export const BookPage: React.FC<{
                   onClick={handleApplyOffer}
                   className="btn-secondary px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
                 >
-                  Apply
+                  {t.common.apply}
                 </button>
               </div>
               {appliedOffer && (
@@ -727,21 +737,21 @@ export const BookPage: React.FC<{
             {/* Price Breakdown */}
             <div className="space-y-1.5 text-sm border-b border-token pb-4">
               <div className="flex justify-between">
-                <span className="text-ink-muted">Service price</span>
+                <span className="text-ink-muted">{t.book.servicePrice}</span>
                 <span className="font-mono-num text-ink">
                   {formatCurrency(selectedService?.price || 0, settings.currencySymbol)}
                 </span>
               </div>
               {appliedOffer && appliedOffer.discountAmount > 0 && (
                 <div className="flex justify-between text-[var(--status-success)]">
-                  <span>Discount ({appliedOffer.code})</span>
+                  <span>{t.book.discount} ({appliedOffer.code})</span>
                   <span className="font-mono-num">
                     −{formatCurrency(appliedOffer.discountAmount, settings.currencySymbol)}
                   </span>
                 </div>
               )}
               <div className="flex justify-between text-base font-bold pt-1.5">
-                <span className="text-ink">Total Payable</span>
+                <span className="text-ink">{t.book.totalPayable}</span>
                 <span className="font-mono-num text-accent">
                   {formatCurrency(finalPrice, settings.currencySymbol)}
                 </span>
@@ -750,7 +760,7 @@ export const BookPage: React.FC<{
 
             {/* Payment Method */}
             <div className="space-y-3">
-              <div className="text-xs font-semibold text-ink">Payment Method</div>
+              <div className="text-xs font-semibold text-ink">{t.book.paymentMethod}</div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -761,7 +771,7 @@ export const BookPage: React.FC<{
                       : 'border-token bg-surface text-ink-muted hover:text-ink'
                   }`}
                 >
-                  Cash at Salon
+                  {t.book.cashAtSalon}
                 </button>
                 <button
                   type="button"
@@ -775,16 +785,14 @@ export const BookPage: React.FC<{
                       : 'border-token bg-surface text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {upiEnabled ? 'Pay via UPI' : 'UPI Unavailable'}
+                  {upiEnabled ? t.book.payViaUpi : t.book.upiUnavailable}
                 </button>
               </div>
 
               {!upiEnabled && (
                 <p className="text-[11px] text-ink-muted flex items-start gap-1.5 leading-snug">
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-ink-muted" />
-                  <span>
-                    UPI is switched off until {settings.ownerName} enters a UPI ID in Admin settings.
-                  </span>
+                  <span>{fmt(t.book.upiOffNote, {owner: ownerLabel})}</span>
                 </p>
               )}
 
@@ -793,7 +801,7 @@ export const BookPage: React.FC<{
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-ink inline-flex items-center gap-1.5">
                       <QrCode className="w-4 h-4 text-accent" />
-                      <span>Dynamic UPI QR</span>
+                      <span>{t.book.dynamicUpiQr}</span>
                     </span>
                     <span className="font-mono-num font-bold text-accent">
                       {formatCurrency(finalPrice, settings.currencySymbol)}
@@ -819,7 +827,7 @@ export const BookPage: React.FC<{
                       className="btn-primary w-full py-2.5 text-xs min-h-[42px] inline-flex items-center justify-center gap-2"
                     >
                       <Smartphone className="w-3.5 h-3.5" />
-                      <span>Pay with UPI app</span>
+                      <span>{t.book.payWithUpiApp}</span>
                       <ExternalLink className="w-3 h-3 opacity-80" />
                     </a>
                     <button
@@ -828,13 +836,13 @@ export const BookPage: React.FC<{
                       className="btn-secondary w-full py-2 text-xs min-h-[38px] inline-flex items-center justify-center gap-1.5"
                     >
                       {upiCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{upiCopied ? 'Copied UPI ID' : 'Copy UPI ID'}</span>
+                      <span>{upiCopied ? t.book.copiedUpiId : t.book.copyUpiId}</span>
                     </button>
                   </div>
 
                   <div className="space-y-1.5 pt-1">
                     <label htmlFor="utr-input" className="block text-xs font-semibold text-ink">
-                      UPI UTR / Reference Number *
+                      {t.book.utrLabel}
                     </label>
                     <input
                       id="utr-input"
@@ -845,7 +853,7 @@ export const BookPage: React.FC<{
                       className="input-token w-full px-3 py-2 text-xs font-mono-num min-h-[40px]"
                     />
                     <p className="text-[11px] text-ink-muted">
-                      Payment stays <strong>Verification pending</strong> until confirmed by {settings.ownerName}.
+                      {fmt(t.book.utrNote, {owner: ownerLabel})}
                     </p>
                   </div>
                 </div>
@@ -856,7 +864,7 @@ export const BookPage: React.FC<{
             {user && (
               <div className="space-y-1.5">
                 <label htmlFor="booking-mobile" className="block text-xs font-semibold text-ink">
-                  Your Mobile Number (for salon callback)
+                  {t.book.mobileLabel}
                 </label>
                 <input
                   id="booking-mobile"
@@ -864,7 +872,7 @@ export const BookPage: React.FC<{
                   inputMode="numeric"
                   value={customerMobile}
                   onChange={(e) => setCustomerMobile(e.target.value)}
-                  placeholder="10-digit mobile e.g. 9822334455"
+                  placeholder={t.book.mobilePlaceholder}
                   className="input-token w-full px-3 py-2 text-xs font-mono-num min-h-[40px]"
                 />
               </div>
@@ -873,14 +881,14 @@ export const BookPage: React.FC<{
             {/* Optional Note */}
             <div className="space-y-1.5">
               <label htmlFor="booking-notes" className="block text-xs font-semibold text-ink">
-                Notes (optional)
+                {t.book.notesLabel}
               </label>
               <input
                 id="booking-notes"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Low fade, sensitive skin"
+                placeholder={t.book.notesPlaceholder}
                 className="input-token w-full px-3 py-2 text-xs min-h-[40px]"
               />
             </div>
@@ -898,17 +906,20 @@ export const BookPage: React.FC<{
               className="btn-primary w-full py-3 text-sm min-h-[48px]"
             >
               {!user
-                ? 'Login to Confirm Booking'
+                ? t.book.loginToConfirm
                 : submitting
-                ? 'Confirming…'
+                ? t.book.confirming
                 : selectedStartMin === null
-                ? 'Select a Free Slot'
-                : `Confirm Booking · ${formatCurrency(finalPrice, settings.currencySymbol)}`}
+                ? t.book.selectFreeSlot
+                : `${t.book.confirmBooking} · ${formatCurrency(finalPrice, settings.currencySymbol)}`}
             </button>
 
             <p className="text-[11px] text-ink-muted text-center">
-              Cancellation or reschedule allowed up to {settings.cancellationNoticeHours} hour
-              {settings.cancellationNoticeHours === 1 ? '' : 's'} before appointment.
+              {fmt(t.book.cancelNotice, {
+                hours: `${settings.cancellationNoticeHours} ${
+                  settings.cancellationNoticeHours === 1 ? t.common.hour : t.common.hours
+                }`,
+              })}
             </p>
           </div>
         </aside>

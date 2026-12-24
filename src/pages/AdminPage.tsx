@@ -3,6 +3,13 @@ import {FileSpreadsheet, LogOut, Plus} from 'lucide-react';
 import {Modal} from '../components/Modal';
 import {useApp} from '../context/AppContext';
 import {
+  fmt,
+  formatMinutesLabel,
+  trBrand,
+  trBreakLabel,
+  trServiceName,
+} from '../i18n/translations';
+import {
   clearAdminSessionToken,
   getAdminSessionToken,
   type AdminIdentity,
@@ -38,7 +45,7 @@ import {AdminSettingsTab} from './admin/AdminSettingsTab';
 type AdminTab = 'appointments' | 'catalog' | 'settings' | 'records' | 'security';
 
 export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
-  const {settings, toast, refreshAll, dbTick} = useApp();
+  const {settings, toast, refreshAll, dbTick, lang, t} = useApp();
 
   // Standalone Admin Username/Password auth state
   const [authChecking, setAuthChecking] = useState(true);
@@ -224,7 +231,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
   if (authChecking) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center text-xs text-ink-muted">
-        Opening Admin Portal…
+        {t.admin.openingPortal}
       </div>
     );
   }
@@ -252,10 +259,10 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
       {/* Embedded Admin Portal Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl md:text-4xl font-bold text-ink">Admin Portal</h1>
+          <h1 className="text-3xl md:text-4xl font-bold text-ink">{t.admin.title}</h1>
           <p className="text-xs md:text-sm text-ink-muted mt-1">
-            {settings.brandName} · Signed in as{' '}
-            <span className="font-mono-num text-ink">{adminIdentity.username}</span> · Asia/Kolkata (IST)
+            {trBrand(settings.brandName, lang)} · {t.admin.signedInAs}{' '}
+            <span className="font-mono-num text-ink">{adminIdentity.username}</span> · Asia/Kolkata ({t.common.ist})
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -265,7 +272,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
             className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4 text-[var(--status-success)]" />
-            <span>Excel Backup</span>
+            <span>{t.admin.excelBackup}</span>
           </button>
           <button
             type="button"
@@ -277,7 +284,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
             className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Walk-In</span>
+            <span>{t.admin.addWalkIn}</span>
           </button>
           <button
             type="button"
@@ -285,7 +292,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
             className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap text-[var(--status-danger)]"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Lock Portal</span>
+            <span>{t.admin.lockPortal}</span>
           </button>
         </div>
       </div>
@@ -293,25 +300,25 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card-surface p-4 md:p-5">
-          <div className="text-xs text-ink-muted">Today's Appointments</div>
+          <div className="text-xs text-ink-muted">{t.admin.todaysAppointments}</div>
           <div className="font-mono-num text-2xl md:text-3xl font-bold text-ink mt-1.5">
             {kpis.todaysCount}
           </div>
         </div>
         <div className="card-surface p-4 md:p-5">
-          <div className="text-xs text-ink-muted">Pending Requests</div>
+          <div className="text-xs text-ink-muted">{t.admin.pendingRequests}</div>
           <div className="font-mono-num text-2xl md:text-3xl font-bold text-accent mt-1.5">
             {kpis.pendingCount}
           </div>
         </div>
         <div className="card-surface p-4 md:p-5">
-          <div className="text-xs text-ink-muted">UPI Verifications</div>
+          <div className="text-xs text-ink-muted">{t.admin.upiVerifications}</div>
           <div className="font-mono-num text-2xl md:text-3xl font-bold text-[var(--status-warn)] mt-1.5">
             {kpis.upiPending}
           </div>
         </div>
         <div className="card-surface p-4 md:p-5">
-          <div className="text-xs text-ink-muted">Earnings</div>
+          <div className="text-xs text-ink-muted">{t.admin.earnings}</div>
           <div className="font-mono-num text-2xl md:text-3xl font-bold text-[var(--status-success)] mt-1.5">
             {formatCurrency(kpis.earnings, settings.currencySymbol)}
           </div>
@@ -321,11 +328,11 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
       {/* Horizontal Navigation Tabs inside the Website */}
       <div className="flex flex-wrap gap-2 pb-4 border-b border-token" role="tablist">
         {[
-          {key: 'appointments' as const, label: 'Appointments'},
-          {key: 'catalog' as const, label: 'Services & Offers'},
-          {key: 'settings' as const, label: 'Hours, UPI & Alerts'},
-          {key: 'records' as const, label: 'Customers, Payments & Gallery'},
-          {key: 'security' as const, label: 'Security & White-Label'},
+          {key: 'appointments' as const, label: t.admin.tabAppointments},
+          {key: 'catalog' as const, label: t.admin.tabCatalog},
+          {key: 'settings' as const, label: t.admin.tabSettings},
+          {key: 'records' as const, label: t.admin.tabRecords},
+          {key: 'security' as const, label: t.admin.tabSecurity},
         ].map((item) => (
           <button
             key={item.key}
@@ -407,23 +414,23 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
       <Modal
         open={walkInOpen}
         onClose={() => setWalkInOpen(false)}
-        title="Add Walk-In Guest"
-        subtitle="Blocks the chair immediately as Confirmed"
+        title={t.admin.walkInTitle}
+        subtitle={t.admin.walkInSub}
       >
         <form onSubmit={handleCreateWalkIn} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Guest name *</label>
-              <input required value={wiName} onChange={(e) => setWiName(e.target.value)} placeholder="e.g. Mahesh Shinde" className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
+              <label className="text-xs font-semibold text-ink block">{lang === 'mr' ? 'ग्राहकाचे नाव *' : 'Guest name *'}</label>
+              <input required value={wiName} onChange={(e) => setWiName(e.target.value)} placeholder={lang === 'mr' ? 'उदा. महेश शिंदे' : 'e.g. Mahesh Shinde'} className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Mobile (optional)</label>
+              <label className="text-xs font-semibold text-ink block">{lang === 'mr' ? 'मोबाईल (ऐच्छिक)' : 'Mobile (optional)'}</label>
               <input value={wiMobile} onChange={(e) => setWiMobile(e.target.value)} placeholder="98xxxxxxxx" className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Service</label>
+              <label className="text-xs font-semibold text-ink block">{t.book.service}</label>
               <select
                 value={wiServiceId}
                 onChange={(e) => {
@@ -436,13 +443,13 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
                   .filter((s) => s.active)
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({settings.currencySymbol}{s.price} · {s.durationMinutes}m)
+                      {trServiceName(s.name, lang)} ({settings.currencySymbol}{s.price} · {s.durationMinutes}m)
                     </option>
                   ))}
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Date</label>
+              <label className="text-xs font-semibold text-ink block">{t.book.date}</label>
               <input
                 type="date"
                 required
@@ -456,12 +463,15 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
             </div>
           </div>
           <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-ink">Free time slots (IST)</div>
+            <div className="text-xs font-semibold text-ink">{t.bookings.availableFreeSlots}</div>
             {(() => {
               const brk = getLunchBreakInfo(settings);
               return brk.enabled ? (
                 <p className="text-[11px] text-ink-muted">
-                  {formatTimeRangeHHMM(brk.startTime, brk.endTime)} is reserved for {brk.label}.
+                  {fmt(t.bookings.breakReserved, {
+                    range: formatMinutesLabel(formatTimeRangeHHMM(brk.startTime, brk.endTime), lang),
+                    label: trBreakLabel(brk.label, lang),
+                  })}
                 </p>
               ) : null;
             })()}
@@ -477,13 +487,13 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
                       : 'bg-surface border-token text-ink hover:bg-elevated'
                   }`}
                 >
-                  {slot.label}
+                  {formatMinutesLabel(slot.label, lang)}
                 </button>
               ))}
             </div>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Payment method</label>
+            <label className="text-xs font-semibold text-ink block">{t.book.paymentMethod}</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -492,7 +502,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
                   wiMethod === 'cash' ? 'border-accent bg-accent-soft text-accent' : 'border-token bg-surface text-ink-muted'
                 }`}
               >
-                Cash
+                {lang === 'mr' ? 'रोख' : 'Cash'}
               </button>
               <button
                 type="button"
@@ -506,9 +516,11 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
             </div>
           </div>
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => setWalkInOpen(false)} className="btn-secondary flex-1 py-2.5 text-sm">Cancel</button>
+            <button type="button" onClick={() => setWalkInOpen(false)} className="btn-secondary flex-1 py-2.5 text-sm">
+              {t.common.cancel}
+            </button>
             <button type="submit" disabled={wiSaving || wiStartMin === null} className="btn-primary flex-1 py-2.5 text-sm">
-              {wiSaving ? 'Adding…' : 'Confirm Walk-In'}
+              {wiSaving ? t.bookings.saving : t.admin.confirmWalkIn}
             </button>
           </div>
         </form>

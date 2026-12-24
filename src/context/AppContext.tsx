@@ -1,5 +1,11 @@
 import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
 import {onAuthStateChanged} from 'firebase/auth';
+import {
+  getTranslations,
+  LANG_STORAGE_KEY,
+  type AppLanguage,
+  type TranslationDict,
+} from '../i18n/translations';
 import {auth, hasCustomerOrFirebaseAuth} from '../lib/firebase';
 import {cloudApi} from '../repositories/cloudApiRepo';
 import type {
@@ -47,8 +53,11 @@ interface AppContextValue {
   theme: ThemeMode;
   resolvedDark: boolean;
   accent: AccentKey;
+  lang: AppLanguage;
+  t: TranslationDict;
   setTheme: (mode: ThemeMode) => void;
   setAccent: (accent: AccentKey) => void;
+  setLang: (lang: AppLanguage) => void;
   refreshAll: () => Promise<void>;
   setUserSession: (user: PublicUserSummary | null) => void;
   logout: () => Promise<void>;
@@ -99,8 +108,14 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     const saved = localStorage.getItem('atul_salon_accent');
     return ACCENT_OPTIONS.some((a) => a.key === saved) ? (saved as AccentKey) : 'gold';
   });
+  const [lang, setLangState] = useState<AppLanguage>(() => {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    return saved === 'mr' ? 'mr' : 'en';
+  });
   const [resolvedDark, setResolvedDark] = useState(false);
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
+
+  const t = getTranslations(lang);
 
   const toast = useCallback((message: string, tone: ToastEntry['tone'] = 'success') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -168,6 +183,21 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
     }
   }, [theme, accent]);
 
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title =
+      lang === 'mr'
+        ? 'अतुल सलून — अचूक ग्रूमिंग आणि बुकिंग'
+        : 'Atul Salon — Precision Grooming & Booking';
+  }, [lang]);
+
+  const setLang = useCallback((next: AppLanguage) => {
+    setLangState(next);
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {}
+  }, []);
+
   const setTheme = useCallback(
     (mode: ThemeMode) => {
       setThemeState(mode);
@@ -229,8 +259,11 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         theme,
         resolvedDark,
         accent,
+        lang,
+        t,
         setTheme,
         setAccent,
+        setLang,
         refreshAll,
         setUserSession,
         logout,
@@ -243,24 +276,28 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
         aria-live="polite"
         className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto z-50 flex flex-col gap-2 pointer-events-none max-w-sm md:w-full ml-auto"
       >
-        {toasts.map((t) => (
+        {toasts.map((entry) => (
           <div
-            key={t.id}
+            key={entry.id}
             role="status"
             className="animate-toast-in pointer-events-auto rounded-xl border border-token bg-surface text-ink px-4 py-3 text-sm font-medium shadow-sm flex items-center justify-between gap-3"
           >
             <span
               className={`shrink-0 text-xs font-mono-num uppercase tracking-wider font-semibold ${
-                t.tone === 'error'
+                entry.tone === 'error'
                   ? 'text-[var(--status-danger)]'
-                  : t.tone === 'info'
+                  : entry.tone === 'info'
                   ? 'text-[var(--status-info)]'
                   : 'text-[var(--status-success)]'
               }`}
             >
-              {t.tone === 'error' ? 'Error' : t.tone === 'info' ? 'Note' : 'Done'}
+              {entry.tone === 'error'
+                ? t.common.error
+                : entry.tone === 'info'
+                  ? t.common.note
+                  : t.common.done}
             </span>
-            <span className="flex-1 text-left leading-snug">{t.message}</span>
+            <span className="flex-1 text-left leading-snug">{entry.message}</span>
           </div>
         ))}
       </div>

@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {CheckCircle2, Eye, EyeOff, Lock, Mail, ShieldCheck} from 'lucide-react';
 import {useApp} from '../context/AppContext';
+import {fmt, trBrand, trOwner} from '../i18n/translations';
 import {
   formatFirebaseAuthError,
   resetPasswordWithEmail,
@@ -13,8 +14,9 @@ export const AuthPages: React.FC<{
   navigate: (to: string, opts?: {replace?: boolean}) => void;
   nextPath?: string;
 }> = ({mode, navigate, nextPath}) => {
-  const {setUserSession, toast, settings} = useApp();
-  const brandName = settings?.brandName || 'Atul Salon';
+  const {setUserSession, toast, settings, lang, t} = useApp();
+  const brandName = trBrand(settings?.brandName, lang);
+  const ownerName = trOwner(settings?.ownerName, lang);
 
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
@@ -143,17 +145,17 @@ export const AuthPages: React.FC<{
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-ink">
             {mode === 'signup'
-              ? `Create Account`
+              ? t.auth.signUpTitle
               : mode === 'forgot'
-                ? 'Reset Password'
-                : `Sign in to ${brandName}`}
+                ? t.auth.forgotTitle
+                : fmt(t.auth.signInTitle, {brand: brandName})}
           </h1>
           <p className="text-xs md:text-sm text-ink-muted leading-relaxed">
             {mode === 'signup'
-              ? 'First create your account — your details and bookings are saved securely in our PostgreSQL database.'
+              ? t.auth.signUpSub
               : mode === 'forgot'
-                ? 'Enter your registered email address to request password recovery.'
-                : 'Sign in or create an account to book slots and track your appointments.'}
+                ? t.auth.forgotSub
+                : t.auth.signInSub}
           </p>
         </div>
 
@@ -167,7 +169,7 @@ export const AuthPages: React.FC<{
                 mode === 'login' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
             >
-              Sign In
+              {t.auth.signInTab}
             </button>
             <button
               type="button"
@@ -176,7 +178,7 @@ export const AuthPages: React.FC<{
                 mode === 'signup' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
             >
-              Sign Up
+              {t.auth.signUpTab}
             </button>
           </div>
         )}
@@ -192,7 +194,7 @@ export const AuthPages: React.FC<{
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="auth-email" className="block text-xs font-semibold text-ink">
-                Email address
+                {t.auth.emailAddress}
               </label>
               <input
                 id="auth-email"
@@ -201,14 +203,14 @@ export const AuthPages: React.FC<{
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                placeholder={t.auth.emailPh}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="auth-password" className="block text-xs font-semibold text-ink">
-                Password
+                {t.auth.password}
               </label>
               <div className="relative">
                 <input
@@ -218,13 +220,13 @@ export const AuthPages: React.FC<{
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={t.auth.passwordPh}
                   className="input-token w-full pl-3.5 pr-11 py-2.5 text-sm min-h-[44px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                  aria-label={showPwd ? t.common.hide : t.common.show}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted hover:text-ink"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -236,7 +238,7 @@ export const AuthPages: React.FC<{
                   onClick={() => switchMode('/forgot-password')}
                   className="text-xs font-semibold text-accent hover:underline"
                 >
-                  Forgot password?
+                  {t.auth.forgotPassword}
                 </button>
               </div>
             </div>
@@ -246,17 +248,17 @@ export const AuthPages: React.FC<{
               disabled={submitting}
               className="btn-primary w-full py-3 text-sm min-h-[46px]"
             >
-              {submitting ? 'Signing in…' : 'Sign In'}
+              {submitting ? t.auth.signingIn : t.auth.signInTab}
             </button>
 
             <p className="text-xs text-center text-ink-muted">
-              New to {brandName}?{' '}
+              {fmt(t.auth.newTo, {brand: brandName})}{' '}
               <button
                 type="button"
                 onClick={() => switchMode('/signup')}
                 className="font-semibold text-accent hover:underline"
               >
-                Create an account
+                {t.auth.createAccount}
               </button>
             </p>
           </form>
@@ -267,7 +269,7 @@ export const AuthPages: React.FC<{
           <form onSubmit={handleSignupSubmit} className="space-y-3.5">
             <div className="space-y-1">
               <label htmlFor="reg-name" className="block text-xs font-semibold text-ink">
-                Full name
+                {t.auth.fullName}
               </label>
               <input
                 id="reg-name"
@@ -276,14 +278,14 @@ export const AuthPages: React.FC<{
                 autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Rohan Patil"
+                placeholder={t.auth.fullNamePh}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
               />
             </div>
 
             <div className="space-y-1">
               <label htmlFor="reg-mobile" className="block text-xs font-semibold text-ink">
-                Mobile number
+                {t.auth.mobileNumber}
               </label>
               <input
                 id="reg-mobile"
@@ -292,14 +294,14 @@ export const AuthPages: React.FC<{
                 autoComplete="tel"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile (e.g. 9876543210)"
+                placeholder={t.auth.mobilePh}
                 className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[42px]"
               />
             </div>
 
             <div className="space-y-1">
               <label htmlFor="reg-email" className="block text-xs font-semibold text-ink">
-                Email address
+                {t.auth.emailAddress}
               </label>
               <input
                 id="reg-email"
@@ -308,14 +310,14 @@ export const AuthPages: React.FC<{
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                placeholder={t.auth.emailPh}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
               />
             </div>
 
             <div className="space-y-1">
               <label htmlFor="reg-password" className="block text-xs font-semibold text-ink">
-                Password
+                {t.auth.password}
               </label>
               <div className="relative">
                 <input
@@ -326,13 +328,13 @@ export const AuthPages: React.FC<{
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 6 characters"
+                  placeholder={t.auth.newPasswordPh}
                   className="input-token w-full pl-3.5 pr-11 py-2.5 text-sm min-h-[42px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                  aria-label={showPwd ? t.common.hide : t.common.show}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted hover:text-ink"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -342,7 +344,7 @@ export const AuthPages: React.FC<{
 
             <div className="space-y-1">
               <label htmlFor="reg-confirm" className="block text-xs font-semibold text-ink">
-                Confirm password
+                {t.auth.confirmPassword}
               </label>
               <input
                 id="reg-confirm"
@@ -352,7 +354,7 @@ export const AuthPages: React.FC<{
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter your password"
+                placeholder={t.auth.confirmPasswordPh}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
               />
             </div>
@@ -362,17 +364,17 @@ export const AuthPages: React.FC<{
               disabled={submitting}
               className="btn-primary w-full py-3 text-sm min-h-[46px] mt-1"
             >
-              {submitting ? 'Creating account…' : 'Create Account'}
+              {submitting ? t.auth.creatingAccount : t.auth.createAccount}
             </button>
 
             <p className="text-xs text-center text-ink-muted">
-              Already have an account?{' '}
+              {t.auth.alreadyAccount}{' '}
               <button
                 type="button"
                 onClick={() => switchMode('/login')}
                 className="font-semibold text-accent hover:underline"
               >
-                Sign in
+                {t.auth.signInLink}
               </button>
             </p>
           </form>
@@ -384,9 +386,9 @@ export const AuthPages: React.FC<{
             {resetSent ? (
               <div className="rounded-xl bg-elevated border border-token p-4 space-y-2 text-center">
                 <CheckCircle2 className="w-7 h-7 text-[var(--status-success)] mx-auto" />
-                <div className="text-sm font-bold text-ink">Check your inbox or contact salon</div>
+                <div className="text-sm font-bold text-ink">{t.auth.checkInbox}</div>
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  If an account exists for <strong className="text-ink">{email}</strong>, password recovery steps have been sent. For email-only accounts, you can also reach {settings?.ownerName || 'Atul Tathe'} on{' '}
+                  {fmt(t.auth.checkInboxBody, {email, owner: ownerName})}
                   <a href={`tel:+91${settings?.mobile || '9028502770'}`} className="font-mono-num text-accent hover:underline">
                     {settings?.mobile || '9028502770'}
                   </a>.
@@ -396,7 +398,7 @@ export const AuthPages: React.FC<{
               <form onSubmit={handleForgotSubmit} className="space-y-4">
                 <div className="space-y-1.5">
                   <label htmlFor="forgot-email" className="block text-xs font-semibold text-ink">
-                    Registered email address
+                    {t.auth.emailAddress}
                   </label>
                   <input
                     id="forgot-email"
@@ -405,7 +407,7 @@ export const AuthPages: React.FC<{
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
+                    placeholder={t.auth.emailPh}
                     className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
                   />
                 </div>
@@ -414,7 +416,7 @@ export const AuthPages: React.FC<{
                   disabled={submitting}
                   className="btn-primary w-full py-3 text-sm min-h-[46px]"
                 >
-                  {submitting ? 'Submitting…' : 'Send Reset Link'}
+                  {submitting ? t.auth.submitting : t.auth.sendResetLink}
                 </button>
               </form>
             )}
@@ -424,7 +426,7 @@ export const AuthPages: React.FC<{
               onClick={() => switchMode('/login')}
               className="btn-secondary w-full py-2.5 text-xs min-h-[42px]"
             >
-              Back to Sign In
+              {t.auth.backToSignIn}
             </button>
           </div>
         )}
@@ -434,7 +436,7 @@ export const AuthPages: React.FC<{
           <>
             <div className="flex items-center gap-3 text-[11px] font-medium text-ink-muted">
               <span className="flex-1 h-px bg-[var(--border)]" />
-              <span>or</span>
+              <span>{t.auth.or}</span>
               <span className="flex-1 h-px bg-[var(--border)]" />
             </div>
 
@@ -450,7 +452,7 @@ export const AuthPages: React.FC<{
                   d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
                 />
               </svg>
-              <span>Continue with Google</span>
+              <span>{t.auth.continueGoogle}</span>
             </button>
           </>
         )}
@@ -458,12 +460,7 @@ export const AuthPages: React.FC<{
         {/* Slot Board Privacy Notice */}
         <div className="rounded-xl bg-elevated border border-token p-3.5 flex items-start gap-2.5 text-xs text-ink-muted leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-          <span>
-            <strong className="text-ink">Privacy notice:</strong> Only your{' '}
-            <strong className="text-ink">first name</strong> appears on the live slot board beside
-            your reserved time. Your mobile number, email, and payment details are never shown to
-            other customers.
-          </span>
+          <span>{t.auth.privacyNotice}</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
@@ -472,11 +469,9 @@ export const AuthPages: React.FC<{
             onClick={() => navigate('/book')}
             className="font-semibold text-accent hover:underline"
           >
-            Browse live slots →
+            {t.auth.browseLiveSlots}
           </button>
-          <span className="text-ink-muted">
-            Admin? Use the toggle in the footer
-          </span>
+          <span className="text-ink-muted">{t.auth.adminToggleHint}</span>
         </div>
       </div>
     </div>

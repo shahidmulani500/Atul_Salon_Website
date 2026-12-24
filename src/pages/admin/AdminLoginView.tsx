@@ -1,5 +1,7 @@
 import React, {useState} from 'react';
 import {ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck} from 'lucide-react';
+import {useApp} from '../../context/AppContext';
+import {fmt, trBrand} from '../../i18n/translations';
 import type {AdminIdentity} from '../../lib/adminAuth';
 import {signInWithGoogle} from '../../lib/firebase';
 import {cloudApi} from '../../repositories/cloudApiRepo';
@@ -21,6 +23,8 @@ export const AdminLoginView: React.FC<Props> = ({
   onNavigateHome,
   toast,
 }) => {
+  const {lang, t} = useApp();
+  const displayBrand = trBrand(brandName, lang);
   const [username, setUsername] = useState(setupRequired ? 'admin' : '');
   const [displayName, setDisplayName] = useState('Salon Owner');
   const [password, setPassword] = useState('');
@@ -34,16 +38,22 @@ export const AdminLoginView: React.FC<Props> = ({
     e.preventDefault();
     setErrorMsg('');
     if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
+      setErrorMsg(lang === 'mr' ? 'पासवर्ड जुळत नाहीत.' : 'Passwords do not match.');
       return;
     }
     setSubmitting(true);
     try {
       const data = await cloudApi.adminAuth.setup({username, displayName, password});
-      toast('Admin account created securely. Welcome to the Admin Portal.');
+      toast(
+        lang === 'mr'
+          ? 'ॲडमिन खाते सुरक्षितपणे तयार झाले. ॲडमिन पोर्टलमध्ये स्वागत आहे.'
+          : 'Admin account created securely. Welcome to the Admin Portal.'
+      );
       onAuthenticated(data.admin);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Setup failed.');
+      setErrorMsg(
+        err instanceof Error ? err.message : lang === 'mr' ? 'सेटअप अयशस्वी.' : 'Setup failed.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -55,10 +65,12 @@ export const AdminLoginView: React.FC<Props> = ({
     setSubmitting(true);
     try {
       const data = await cloudApi.adminAuth.login({username, password});
-      toast('Signed in to Admin Portal.');
+      toast(lang === 'mr' ? 'ॲडमिन पोर्टलमध्ये लॉगिन झाले.' : 'Signed in to Admin Portal.');
       onAuthenticated(data.admin);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
+      setErrorMsg(
+        err instanceof Error ? err.message : lang === 'mr' ? 'साइन-इन अयशस्वी.' : 'Sign-in failed.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -70,13 +82,19 @@ export const AdminLoginView: React.FC<Props> = ({
     try {
       await signInWithGoogle();
       const me = await cloudApi.adminAuth.getMe();
-      toast('Signed in via Owner Google recovery.');
+      toast(
+        lang === 'mr'
+          ? 'मालक Google रिकव्हरीद्वारे साइन इन झाले.'
+          : 'Signed in via Owner Google recovery.'
+      );
       onAuthenticated(me);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'This Google account does not have Admin access.'
+          : lang === 'mr'
+            ? 'या Google खात्याला ॲडमिन प्रवेश नाही.'
+            : 'This Google account does not have Admin access.'
       );
     } finally {
       setSubmitting(false);
@@ -95,12 +113,12 @@ export const AdminLoginView: React.FC<Props> = ({
             />
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-ink">
-            {setupRequired ? 'Set Up Admin Access' : 'Admin Portal Login'}
+            {setupRequired ? t.admin.setupTitle : t.admin.loginTitle}
           </h1>
           <p className="text-xs md:text-sm text-ink-muted leading-relaxed">
             {setupRequired
-              ? 'Create your private Admin username and password to lock this portal.'
-              : `Enter the ${brandName} Admin username and password to access booking requests and salon controls.`}
+              ? t.admin.setupSub
+              : fmt(t.admin.loginSub, {brand: displayBrand})}
           </p>
         </div>
 
@@ -114,21 +132,21 @@ export const AdminLoginView: React.FC<Props> = ({
           <form onSubmit={handleSetup} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="adm-setup-name" className="block text-xs font-semibold text-ink">
-                Owner Display Name
+                {lang === 'mr' ? 'मालकाचे नाव' : 'Owner Display Name'}
               </label>
               <input
                 id="adm-setup-name"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="e.g. Atul Tathe"
+                placeholder={lang === 'mr' ? 'उदा. अतुल ताठे' : 'e.g. Atul Tathe'}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="adm-setup-user" className="block text-xs font-semibold text-ink">
-                Admin Username
+                {t.admin.username}
               </label>
               <input
                 id="adm-setup-user"
@@ -136,14 +154,14 @@ export const AdminLoginView: React.FC<Props> = ({
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. Atul2026"
+                placeholder={lang === 'mr' ? 'उदा. Atul2026' : 'e.g. Atul2026'}
                 className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[44px]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="adm-setup-pwd" className="block text-xs font-semibold text-ink">
-                Choose Password
+                {lang === 'mr' ? 'पासवर्ड निवडा' : 'Choose Password'}
               </label>
               <div className="relative">
                 <input
@@ -154,13 +172,13 @@ export const AdminLoginView: React.FC<Props> = ({
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 8 characters, letters & numbers"
+                  placeholder={lang === 'mr' ? 'किमान ८ अक्षरे व अंक' : 'Min 8 characters, letters & numbers'}
                   className="input-token w-full pl-3.5 pr-11 py-2.5 text-sm min-h-[44px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                  aria-label={showPwd ? t.common.hide : t.common.show}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted hover:text-ink"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -170,7 +188,7 @@ export const AdminLoginView: React.FC<Props> = ({
 
             <div className="space-y-1.5">
               <label htmlFor="adm-setup-confirm" className="block text-xs font-semibold text-ink">
-                Confirm Password
+                {lang === 'mr' ? 'पासवर्डची पुष्टी करा' : 'Confirm Password'}
               </label>
               <input
                 id="adm-setup-confirm"
@@ -180,7 +198,7 @@ export const AdminLoginView: React.FC<Props> = ({
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter password"
+                placeholder={lang === 'mr' ? 'पासवर्ड पुन्हा टाका' : 'Re-enter password'}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
               />
             </div>
@@ -191,14 +209,22 @@ export const AdminLoginView: React.FC<Props> = ({
               className="btn-primary w-full inline-flex items-center justify-center gap-2 py-3 text-sm min-h-[46px]"
             >
               <KeyRound className="w-4 h-4" />
-              <span>{submitting ? 'Saving…' : 'Create Admin Account'}</span>
+              <span>
+                {submitting
+                  ? lang === 'mr'
+                    ? 'जतन होत आहे…'
+                    : 'Saving…'
+                  : lang === 'mr'
+                    ? 'ॲडमिन खाते तयार करा'
+                    : 'Create Admin Account'}
+              </span>
             </button>
           </form>
         ) : (
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="adm-login-user" className="block text-xs font-semibold text-ink">
-                Username
+                {t.admin.username}
               </label>
               <input
                 id="adm-login-user"
@@ -206,14 +232,14 @@ export const AdminLoginView: React.FC<Props> = ({
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter Admin username"
+                placeholder={lang === 'mr' ? 'ॲडमिन युजरनेम टाका' : 'Enter Admin username'}
                 className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[44px]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="adm-login-pwd" className="block text-xs font-semibold text-ink">
-                Password
+                {t.admin.password}
               </label>
               <div className="relative">
                 <input
@@ -223,13 +249,13 @@ export const AdminLoginView: React.FC<Props> = ({
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter Admin password"
+                  placeholder={lang === 'mr' ? 'ॲडमिन पासवर्ड टाका' : 'Enter Admin password'}
                   className="input-token w-full pl-3.5 pr-11 py-2.5 text-sm min-h-[44px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                  aria-label={showPwd ? t.common.hide : t.common.show}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted hover:text-ink"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -241,34 +267,28 @@ export const AdminLoginView: React.FC<Props> = ({
                   onClick={() => setShowForgot((v) => !v)}
                   className="text-xs font-semibold text-accent hover:underline"
                 >
-                  Forgot password?
+                  {t.admin.forgotPassword}
                 </button>
               </div>
             </div>
 
             {showForgot && (
               <div className="rounded-xl bg-elevated border border-token px-3.5 py-3 text-[11px] text-ink-muted leading-relaxed space-y-2">
-                <div className="font-semibold text-ink">Admin Password Recovery</div>
-                <p>
-                  To recover access securely, verify with the linked Owner Google account or update{' '}
-                  <span className="font-mono-num text-ink">ADMIN_USERNAME</span> /{' '}
-                  <span className="font-mono-num text-ink">ADMIN_PASSWORD</span> in your app Secrets.
-                </p>
+                <div className="font-semibold text-ink">{t.admin.recoveryTitle}</div>
+                <p>{t.admin.recoveryBody}</p>
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={handleGoogleOwnerRecovery}
                   className="btn-secondary w-full py-2 text-xs min-h-[38px]"
                 >
-                  Recover with Owner Google Account
+                  {t.admin.recoverGoogle}
                 </button>
               </div>
             )}
 
             {envConfigured && (
-              <p className="text-[11px] text-ink-muted">
-                Protected by server environment secrets.
-              </p>
+              <p className="text-[11px] text-ink-muted">{t.admin.envProtected}</p>
             )}
 
             <button
@@ -277,16 +297,14 @@ export const AdminLoginView: React.FC<Props> = ({
               className="btn-primary w-full inline-flex items-center justify-center gap-2 py-3 text-sm min-h-[46px]"
             >
               <Lock className="w-4 h-4" />
-              <span>{submitting ? 'Verifying…' : 'Unlock Admin Portal'}</span>
+              <span>{submitting ? t.admin.verifying : t.admin.unlockPortal}</span>
             </button>
           </form>
         )}
 
         <div className="rounded-xl bg-elevated/60 border border-token px-3.5 py-3 flex items-start gap-2.5 text-[11px] text-ink-muted leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-          <span>
-            Credentials are verified on the server using salted hashing, rate-limiting, and revocable sessions.
-          </span>
+          <span>{t.admin.securityFooter}</span>
         </div>
 
         <div className="text-center pt-1">
@@ -296,7 +314,7 @@ export const AdminLoginView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to {brandName} Home</span>
+            <span>{fmt(t.admin.backToHome, {brand: displayBrand})}</span>
           </button>
         </div>
       </div>

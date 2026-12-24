@@ -86,10 +86,10 @@ export function formatTimeRangeHHMM(openTime: string, closeTime: string): string
   return `${formatMinutesTo12h(parseTimeHHMM(openTime))} – ${formatMinutesTo12h(parseTimeHHMM(closeTime))}`;
 }
 
-export function formatDateReadable(dateStr: string): string {
+export function formatDateReadable(dateStr: string, lang: 'en' | 'mr' = 'en'): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  return new Intl.DateTimeFormat('en-IN', {
+  return new Intl.DateTimeFormat(lang === 'mr' ? 'mr-IN' : 'en-IN', {
     timeZone: IST_TIMEZONE,
     weekday: 'short',
     day: 'numeric',

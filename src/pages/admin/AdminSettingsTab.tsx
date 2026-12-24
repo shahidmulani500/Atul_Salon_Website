@@ -1,5 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {BellRing, MessageSquare, QrCode, Send, Trash2} from 'lucide-react';
+import {useApp} from '../../context/AppContext';
+import type {AppLanguage} from '../../i18n/translations';
 import {formatDateReadable, formatMinutesTo12h, parseTimeHHMM} from '../../lib/time';
 import {buildUpiPaymentUri, generateUpiQrDataUrl, isValidUpiId} from '../../lib/upi';
 import {cloudApi} from '../../repositories/cloudApiRepo';
@@ -21,21 +23,24 @@ interface Props {
   onRefresh: () => void;
 }
 
-function alertStatusBadge(status: AdminMobileAlertRecord['deliveryStatus']): {
+function alertStatusBadge(
+  status: AdminMobileAlertRecord['deliveryStatus'],
+  lang: AppLanguage
+): {
   label: string;
   className: string;
 } {
   switch (status) {
     case 'sent':
-      return {label: 'Sent', className: 'status-success'};
+      return {label: lang === 'mr' ? 'पाठवले' : 'Sent', className: 'status-success'};
     case 'queued_no_provider':
-      return {label: 'Logged', className: 'status-warn'};
+      return {label: lang === 'mr' ? 'नोंदवले' : 'Logged', className: 'status-warn'};
     case 'failed':
-      return {label: 'Failed', className: 'status-danger'};
+      return {label: lang === 'mr' ? 'अयशस्वी' : 'Failed', className: 'status-danger'};
   }
 }
 
-function formatAlertChannel(channel: string): string {
+function formatAlertChannel(channel: string, lang: AppLanguage): string {
   switch (channel) {
     case 'fast2sms':
       return 'Fast2SMS';
@@ -46,7 +51,7 @@ function formatAlertChannel(channel: string): string {
     case 'meta_whatsapp':
       return 'WhatsApp Cloud';
     default:
-      return 'Alert Log';
+      return lang === 'mr' ? 'अलर्ट नोंद' : 'Alert Log';
   }
 }
 
@@ -71,6 +76,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
   toast,
   onRefresh,
 }) => {
+  const {lang, t} = useApp();
   const [brandName, setBrandName] = useState(settings.brandName);
   const [address, setAddress] = useState(settings.address);
   const [ownerName, setOwnerName] = useState(settings.ownerName);
@@ -162,12 +168,23 @@ export const AdminSettingsTab: React.FC<Props> = ({
       });
       toast(
         upiId.trim()
-          ? 'Settings saved. Dynamic UPI QR and alert preferences updated.'
-          : 'Settings saved. UPI payments remain switched off.'
+          ? lang === 'mr'
+            ? 'सेटिंग्ज जतन झाल्या. डायनॅमिक UPI QR आणि अलर्ट प्राधान्ये अद्ययावत केली.'
+            : 'Settings saved. Dynamic UPI QR and alert preferences updated.'
+          : lang === 'mr'
+            ? 'सेटिंग्ज जतन झाल्या. UPI पेमेंट बंद ठेवले आहे.'
+            : 'Settings saved. UPI payments remain switched off.'
       );
       onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Unable to save settings.', 'error');
+      toast(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+            ? 'सेटिंग्ज जतन करता आल्या नाहीत.'
+            : 'Unable to save settings.',
+        'error'
+      );
     } finally {
       setSaving(false);
     }
@@ -179,18 +196,35 @@ export const AdminSettingsTab: React.FC<Props> = ({
       const data = await cloudApi.admin.sendTestAlert();
       const first = data.results[0];
       if (first?.deliveryStatus === 'sent') {
-        toast(`Test alert sent to ${settings.mobile} via ${formatAlertChannel(first.channel)}.`);
+        toast(
+          lang === 'mr'
+            ? `${formatAlertChannel(first.channel, lang)} द्वारे ${settings.mobile} वर चाचणी अलर्ट पाठवला.`
+            : `Test alert sent to ${settings.mobile} via ${formatAlertChannel(first.channel, lang)}.`
+        );
       } else if (first?.deliveryStatus === 'queued_no_provider') {
         toast(
-          'Test alert logged. Add SMS or WhatsApp provider keys in Secrets to send directly to your phone.',
+          lang === 'mr'
+            ? 'चाचणी अलर्ट नोंदवला गेला. थेट फोनवर पाठवण्यासाठी Secrets मध्ये SMS किंवा WhatsApp की जोडा.'
+            : 'Test alert logged. Add SMS or WhatsApp provider keys in Secrets to send directly to your phone.',
           'info'
         );
       } else {
-        toast(first?.errorDetail || 'Test alert could not be sent.', 'error');
+        toast(
+          first?.errorDetail ||
+            (lang === 'mr' ? 'चाचणी अलर्ट पाठवता आला नाही.' : 'Test alert could not be sent.'),
+          'error'
+        );
       }
       onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not send test alert.', 'error');
+      toast(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+            ? 'चाचणी अलर्ट पाठवता आला नाही.'
+            : 'Could not send test alert.',
+        'error'
+      );
     } finally {
       setTestingAlert(false);
     }
@@ -202,10 +236,17 @@ export const AdminSettingsTab: React.FC<Props> = ({
       await cloudApi.admin.addHoliday(holDate, holReason);
       setHolDate('');
       setHolReason('');
-      toast('Holiday added.');
+      toast(lang === 'mr' ? 'सुट्टी जोडली.' : 'Holiday added.');
       onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not add holiday.', 'error');
+      toast(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+            ? 'सुट्टी जोडता आली नाही.'
+            : 'Could not add holiday.',
+        'error'
+      );
     }
   };
 
@@ -220,10 +261,17 @@ export const AdminSettingsTab: React.FC<Props> = ({
       });
       setBlkDate('');
       setBlkReason('');
-      toast('Blocked time window added.');
+      toast(lang === 'mr' ? 'बंद वेळ स्लॉट जोडला.' : 'Blocked time window added.');
       onRefresh();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not block time.', 'error');
+      toast(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+            ? 'वेळ बंद करता आली नाही.'
+            : 'Could not block time.',
+        'error'
+      );
     }
   };
 
@@ -245,73 +293,156 @@ export const AdminSettingsTab: React.FC<Props> = ({
       <form onSubmit={handleSaveSettings} className="card-surface p-5 md:p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-sans text-lg font-bold text-ink">Salon Details, Hours & Rules</h2>
-            <p className="text-xs text-ink-muted">Changes update the public site and booking board immediately.</p>
+            <h2 className="font-sans text-lg font-bold text-ink">
+              {lang === 'mr' ? 'सलून तपशील, वेळा आणि नियम' : 'Salon Details, Hours & Rules'}
+            </h2>
+            <p className="text-xs text-ink-muted">
+              {lang === 'mr'
+                ? 'बदल तात्काळ सार्वजनिक वेबसाइट आणि बुकिंग बोर्डवर अपडेट होतात.'
+                : 'Changes update the public site and booking board immediately.'}
+            </p>
           </div>
           <span
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
               isValidUpiId(settings.upiId) ? 'status-success' : 'bg-elevated text-ink-muted'
             }`}
           >
-            {isValidUpiId(settings.upiId) ? 'UPI Active' : 'UPI Switched Off'}
+            {isValidUpiId(settings.upiId)
+              ? lang === 'mr'
+                ? 'UPI सुरू'
+                : 'UPI Active'
+              : lang === 'mr'
+                ? 'UPI बंद'
+                : 'UPI Switched Off'}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2 space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Salon Brand Name (white-label)</label>
-            <input required value={brandName} onChange={(e) => setBrandName(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'सलून ब्रँड नाव (व्हाईट-लेबल)' : 'Salon Brand Name (white-label)'}
+            </label>
+            <input
+              required
+              value={brandName}
+              onChange={(e) => setBrandName(e.target.value)}
+              className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
+            />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Owner name</label>
-            <input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'मालकाचे नाव' : 'Owner name'}
+            </label>
+            <input
+              required
+              value={ownerName}
+              onChange={(e) => setOwnerName(e.target.value)}
+              className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
+            />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Contact, Alert & WhatsApp mobile</label>
-            <input required value={mobile} onChange={(e) => setMobile(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'संपर्क, अलर्ट आणि WhatsApp मोबाईल' : 'Contact, Alert & WhatsApp mobile'}
+            </label>
+            <input
+              required
+              value={mobile}
+              onChange={(e) => setMobile(e.target.value)}
+              className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[42px]"
+            />
           </div>
           <div className="md:col-span-2 space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Editable salon address</label>
-            <input required value={address} onChange={(e) => setAddress(e.target.value)} className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'सलूनचा पत्ता' : 'Editable salon address'}
+            </label>
+            <input
+              required
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
+            />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Mon – Fri Open / Close (IST)</label>
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'सोम – शुक्र सुरू / बंद (IST)' : 'Mon – Fri Open / Close (IST)'}
+            </label>
             <div className="grid grid-cols-2 gap-2">
-              <input type="time" value={weekdayOpen} onChange={(e) => setWeekdayOpen(e.target.value)} className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]" />
-              <input type="time" value={weekdayClose} onChange={(e) => setWeekdayClose(e.target.value)} className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+              <input
+                type="time"
+                value={weekdayOpen}
+                onChange={(e) => setWeekdayOpen(e.target.value)}
+                className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
+              <input
+                type="time"
+                value={weekdayClose}
+                onChange={(e) => setWeekdayClose(e.target.value)}
+                className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
             </div>
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Sat – Sun Open / Close (IST)</label>
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'शनि – रवि सुरू / बंद (IST)' : 'Sat – Sun Open / Close (IST)'}
+            </label>
             <div className="grid grid-cols-2 gap-2">
-              <input type="time" value={weekendOpen} onChange={(e) => setWeekendOpen(e.target.value)} className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]" />
-              <input type="time" value={weekendClose} onChange={(e) => setWeekendClose(e.target.value)} className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+              <input
+                type="time"
+                value={weekendOpen}
+                onChange={(e) => setWeekendOpen(e.target.value)}
+                className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
+              <input
+                type="time"
+                value={weekendClose}
+                onChange={(e) => setWeekendClose(e.target.value)}
+                className="input-token px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Slot interval</label>
-            <select value={interval} onChange={(e) => setInterval(e.target.value)} className="input-token w-full px-3 py-2.5 text-sm min-h-[42px]">
-              <option value="10">Every 10 minutes</option>
-              <option value="15">Every 15 minutes</option>
-              <option value="20">Every 20 minutes</option>
-              <option value="30">Every 30 minutes</option>
-              <option value="45">Every 45 minutes</option>
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'स्लॉट अंतराल' : 'Slot interval'}
+            </label>
+            <select
+              value={interval}
+              onChange={(e) => setInterval(e.target.value)}
+              className="input-token w-full px-3 py-2.5 text-sm min-h-[42px]"
+            >
+              <option value="10">{lang === 'mr' ? 'दर १० मिनिटांनी' : 'Every 10 minutes'}</option>
+              <option value="15">{lang === 'mr' ? 'दर १५ मिनिटांनी' : 'Every 15 minutes'}</option>
+              <option value="20">{lang === 'mr' ? 'दर २० मिनिटांनी' : 'Every 20 minutes'}</option>
+              <option value="30">{lang === 'mr' ? 'दर ३० मिनिटांनी' : 'Every 30 minutes'}</option>
+              <option value="45">{lang === 'mr' ? 'दर ४५ मिनिटांनी' : 'Every 45 minutes'}</option>
             </select>
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">Cancellation notice (hours)</label>
-            <input type="number" min={0} max={48} value={noticeHours} onChange={(e) => setNoticeHours(e.target.value)} className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'रद्द करण्याची पूर्वसूचना (तास)' : 'Cancellation notice (hours)'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={48}
+              value={noticeHours}
+              onChange={(e) => setNoticeHours(e.target.value)}
+              className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]"
+            />
           </div>
 
           {/* Daily Lunch & Rest Time Window */}
           <div className="md:col-span-2 rounded-xl border border-dashed border-token bg-elevated/50 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-bold text-ink">Daily Lunch & Rest Break</div>
+                <div className="text-xs font-bold text-ink">
+                  {lang === 'mr' ? 'दैनिक जेवण आणि विश्रांतीची वेळ' : 'Daily Lunch & Rest Break'}
+                </div>
                 <p className="text-[11px] text-ink-muted">
-                  Slots inside this window are removed from online booking and walk-ins.
+                  {lang === 'mr'
+                    ? 'या वेळेतील स्लॉट्स ऑनलाइन बुकिंग आणि वॉक-इनमधून काढून टाकले जातात.'
+                    : 'Slots inside this window are removed from online booking and walk-ins.'}
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
@@ -321,12 +452,14 @@ export const AdminSettingsTab: React.FC<Props> = ({
                   onChange={(e) => setLunchEnabled(e.target.checked)}
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
-                <span>Enabled</span>
+                <span>{lang === 'mr' ? 'सुरू' : 'Enabled'}</span>
               </label>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-ink-muted block">Label</label>
+                <label className="text-[11px] font-medium text-ink-muted block">
+                  {lang === 'mr' ? 'लेबल' : 'Label'}
+                </label>
                 <input
                   type="text"
                   value={lunchLabel}
@@ -337,7 +470,9 @@ export const AdminSettingsTab: React.FC<Props> = ({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-ink-muted block">Break Start (IST)</label>
+                <label className="text-[11px] font-medium text-ink-muted block">
+                  {lang === 'mr' ? 'विश्रांती सुरू (IST)' : 'Break Start (IST)'}
+                </label>
                 <input
                   type="time"
                   value={lunchStart}
@@ -347,7 +482,9 @@ export const AdminSettingsTab: React.FC<Props> = ({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-ink-muted block">Break End (IST)</label>
+                <label className="text-[11px] font-medium text-ink-muted block">
+                  {lang === 'mr' ? 'विश्रांती समाप्त (IST)' : 'Break End (IST)'}
+                </label>
                 <input
                   type="time"
                   value={lunchEnd}
@@ -365,20 +502,24 @@ export const AdminSettingsTab: React.FC<Props> = ({
           <div className="md:col-span-8 space-y-2">
             <label htmlFor="upi-id-input" className="text-sm font-bold text-ink flex items-center gap-1.5">
               <QrCode className="w-4 h-4 text-accent" />
-              <span>Salon UPI ID (Dynamic QR)</span>
+              <span>{lang === 'mr' ? 'सलून UPI ID (डायनॅमिक QR)' : 'Salon UPI ID (Dynamic QR)'}</span>
             </label>
             <input
               id="upi-id-input"
               type="text"
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
-              placeholder="Leave blank to keep UPI off (e.g. atultathe@okaxis)"
+              placeholder={
+                lang === 'mr'
+                  ? 'UPI बंद ठेवण्यासाठी रिकामे सोडा (उदा. atultathe@okaxis)'
+                  : 'Leave blank to keep UPI off (e.g. atultathe@okaxis)'
+              }
               className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[44px]"
             />
             <p className="text-xs text-ink-muted leading-relaxed">
-              UPI stays completely disabled for customers until you save a valid UPI ID here. Once saved,
-              checkout dynamically generates a scannable QR code with the exact booking amount and a mobile
-              “Pay with UPI app” button.
+              {lang === 'mr'
+                ? 'येथे वैध UPI ID जतन करेपर्यंत ग्राहकांसाठी UPI पूर्णपणे बंद राहतो. जतन केल्यानंतर चेकआउटवर अचूक रकमेसह स्कॅनेबल QR कोड आणि मोबाईल पेमेंट बटण आपोआप तयार होते.'
+                : 'UPI stays completely disabled for customers until you save a valid UPI ID here. Once saved, checkout dynamically generates a scannable QR code with the exact booking amount and a mobile “Pay with UPI app” button.'}
             </p>
           </div>
           <div className="md:col-span-4 flex justify-center md:justify-end">
@@ -386,12 +527,12 @@ export const AdminSettingsTab: React.FC<Props> = ({
               <div className="bg-white border border-token rounded-xl p-2.5 text-center">
                 <img src={upiQrPreview} alt="Dynamic UPI QR Preview" className="w-28 h-28 mx-auto" />
                 <span className="block text-[10px] font-mono-num text-[#181615] mt-1">
-                  Sample ₹150 QR
+                  {lang === 'mr' ? 'नमुना ₹१५० QR' : 'Sample ₹150 QR'}
                 </span>
               </div>
             ) : (
               <div className="w-32 h-32 rounded-xl border border-dashed border-token bg-elevated flex items-center justify-center p-3 text-center text-[11px] text-ink-muted">
-                Enter UPI ID to preview live QR
+                {lang === 'mr' ? 'थेट QR पाहण्यासाठी UPI ID टाका' : 'Enter UPI ID to preview live QR'}
               </div>
             )}
           </div>
@@ -402,24 +543,42 @@ export const AdminSettingsTab: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
               <BellRing className="w-4 h-4 text-accent" />
-              <span>Instant Booking Alerts to Owner Mobile</span>
+              <span>{lang === 'mr' ? 'मालकाच्या मोबाईलवर झटपट बुकिंग अलर्ट' : 'Instant Booking Alerts to Owner Mobile'}</span>
             </h3>
             <span
               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-semibold ${
                 anyLiveProvider ? 'status-success' : 'status-warn'
               }`}
             >
-              {anyLiveProvider ? 'Provider Ready' : 'Log-Only Mode'}
+              {anyLiveProvider
+                ? lang === 'mr'
+                  ? 'प्रदाता सज्ज'
+                  : 'Provider Ready'
+                : lang === 'mr'
+                  ? 'फक्त नोंद मोड'
+                  : 'Log-Only Mode'}
             </span>
           </div>
           <p className="text-xs text-ink-muted leading-relaxed">
-            Every new booking request triggers an alert to <span className="font-mono-num font-semibold text-ink">{mobile || settings.mobile}</span>.
+            {lang === 'mr' ? (
+              <>
+                प्रत्येक नवीन बुकिंग विनंतीनंतर <span className="font-mono-num font-semibold text-ink">{mobile || settings.mobile}</span> वर अलर्ट पाठवला जातो.
+              </>
+            ) : (
+              <>
+                Every new booking request triggers an alert to <span className="font-mono-num font-semibold text-ink">{mobile || settings.mobile}</span>.
+              </>
+            )}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex items-center justify-between gap-3 rounded-xl border border-token bg-elevated/60 px-4 py-3 cursor-pointer">
               <div>
-                <div className="text-xs font-semibold text-ink">SMS alerts</div>
-                <div className="text-[11px] text-ink-muted">Via Fast2SMS or Twilio SMS</div>
+                <div className="text-xs font-semibold text-ink">
+                  {lang === 'mr' ? 'SMS अलर्ट' : 'SMS alerts'}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {lang === 'mr' ? 'Fast2SMS किंवा Twilio SMS द्वारे' : 'Via Fast2SMS or Twilio SMS'}
+                </div>
               </div>
               <input
                 type="checkbox"
@@ -430,8 +589,12 @@ export const AdminSettingsTab: React.FC<Props> = ({
             </label>
             <label className="flex items-center justify-between gap-3 rounded-xl border border-token bg-elevated/60 px-4 py-3 cursor-pointer">
               <div>
-                <div className="text-xs font-semibold text-ink">WhatsApp alerts</div>
-                <div className="text-[11px] text-ink-muted">Via Meta Cloud or Twilio WhatsApp</div>
+                <div className="text-xs font-semibold text-ink">
+                  {lang === 'mr' ? 'WhatsApp अलर्ट' : 'WhatsApp alerts'}
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  {lang === 'mr' ? 'Meta Cloud किंवा Twilio WhatsApp द्वारे' : 'Via Meta Cloud or Twilio WhatsApp'}
+                </div>
               </div>
               <input
                 type="checkbox"
@@ -445,7 +608,13 @@ export const AdminSettingsTab: React.FC<Props> = ({
 
         <div className="flex justify-end">
           <button type="submit" disabled={saving} className="btn-primary px-6 py-2.5 text-sm min-h-[44px]">
-            {saving ? 'Saving…' : 'Save Salon Settings'}
+            {saving
+              ? lang === 'mr'
+                ? 'जतन होत आहे…'
+                : 'Saving…'
+              : lang === 'mr'
+                ? 'सलून सेटिंग्ज जतन करा'
+                : 'Save Salon Settings'}
           </button>
         </div>
       </form>
@@ -454,9 +623,19 @@ export const AdminSettingsTab: React.FC<Props> = ({
       <section className="card-surface p-5 md:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="font-sans text-base font-bold text-ink">Mobile Booking Alerts Log</h3>
+            <h3 className="font-sans text-base font-bold text-ink">
+              {lang === 'mr' ? 'मोबाईल बुकिंग अलर्ट लॉग' : 'Mobile Booking Alerts Log'}
+            </h3>
             <p className="text-xs text-ink-muted mt-0.5">
-              Server-side delivery status for alerts sent to owner mobile <span className="font-mono-num">{settings.mobile}</span>.
+              {lang === 'mr' ? (
+                <>
+                  मालकाच्या <span className="font-mono-num">{settings.mobile}</span> नंबरवर पाठवलेल्या अलर्ट्सची सर्व्हर-साइड स्थिती.
+                </>
+              ) : (
+                <>
+                  Server-side delivery status for alerts sent to owner mobile <span className="font-mono-num">{settings.mobile}</span>.
+                </>
+              )}
             </p>
           </div>
           <button
@@ -466,7 +645,15 @@ export const AdminSettingsTab: React.FC<Props> = ({
             className="btn-secondary inline-flex items-center justify-center gap-2 px-4 py-2 text-xs min-h-[40px] whitespace-nowrap"
           >
             <Send className="w-3.5 h-3.5 text-accent" />
-            <span>{testingAlert ? 'Sending…' : 'Send Test Alert'}</span>
+            <span>
+              {testingAlert
+                ? lang === 'mr'
+                  ? 'पाठवत आहे…'
+                  : 'Sending…'
+                : lang === 'mr'
+                  ? 'चाचणी अलर्ट पाठवा'
+                  : 'Send Test Alert'}
+            </span>
           </button>
         </div>
 
@@ -475,7 +662,13 @@ export const AdminSettingsTab: React.FC<Props> = ({
             <div key={p.label} className="rounded-xl border border-token bg-elevated/40 px-3 py-2.5">
               <div className="text-[11px] font-semibold text-ink truncate">{p.label}</div>
               <div className={`text-[11px] font-medium mt-0.5 ${p.ready ? 'text-[var(--status-success)]' : 'text-ink-muted'}`}>
-                {p.ready ? 'Configured' : 'Not set'}
+                {p.ready
+                  ? lang === 'mr'
+                    ? 'कॉन्फिगर केले'
+                    : 'Configured'
+                  : lang === 'mr'
+                    ? 'सेट नाही'
+                    : 'Not set'}
               </div>
             </div>
           ))}
@@ -483,8 +676,17 @@ export const AdminSettingsTab: React.FC<Props> = ({
 
         {!anyLiveProvider && (
           <p className="text-xs text-ink-muted bg-elevated/60 border border-token rounded-xl px-4 py-3 leading-relaxed">
-            No SMS or WhatsApp gateway key is added yet, so every new booking alert is saved below and shown in Admin Notifications. Add{' '}
-            <span className="font-mono-num text-ink">FAST2SMS_API_KEY</span>, Twilio, or Meta WhatsApp keys in your app Secrets to enable automatic delivery straight to your phone.
+            {lang === 'mr' ? (
+              <>
+                अद्याप कोणतीही SMS किंवा WhatsApp गेटवे की जोडलेली नाही, त्यामुळे प्रत्येक नवीन बुकिंग अलर्ट खाली जतन केला जातो आणि Admin सूचनांमध्ये दिसतो. थेट फोनवर पाठवण्यासाठी Secrets मध्ये{' '}
+                <span className="font-mono-num text-ink">FAST2SMS_API_KEY</span>, Twilio किंवा Meta WhatsApp की जोडा.
+              </>
+            ) : (
+              <>
+                No SMS or WhatsApp gateway key is added yet, so every new booking alert is saved below and shown in Admin Notifications. Add{' '}
+                <span className="font-mono-num text-ink">FAST2SMS_API_KEY</span>, Twilio, or Meta WhatsApp keys in your app Secrets to enable automatic delivery straight to your phone.
+              </>
+            )}
           </p>
         )}
 
@@ -492,24 +694,26 @@ export const AdminSettingsTab: React.FC<Props> = ({
           <table className="w-full text-left text-xs">
             <thead className="border-b border-token bg-elevated text-ink-muted">
               <tr>
-                <th className="py-2.5 px-3 font-semibold">Ref</th>
-                <th className="py-2.5 px-3 font-semibold">Channel</th>
-                <th className="py-2.5 px-3 font-semibold">Status</th>
-                <th className="py-2.5 px-3 font-semibold">Message</th>
-                <th className="py-2.5 px-3 font-semibold">Sent (IST)</th>
-                <th className="py-2.5 px-3 font-semibold text-right">Quick Action</th>
+                <th className="py-2.5 px-3 font-semibold">{lang === 'mr' ? 'संदर्भ' : 'Ref'}</th>
+                <th className="py-2.5 px-3 font-semibold">{lang === 'mr' ? 'माध्यम' : 'Channel'}</th>
+                <th className="py-2.5 px-3 font-semibold">{lang === 'mr' ? 'स्थिती' : 'Status'}</th>
+                <th className="py-2.5 px-3 font-semibold">{lang === 'mr' ? 'संदेश' : 'Message'}</th>
+                <th className="py-2.5 px-3 font-semibold">{lang === 'mr' ? 'पाठवले (IST)' : 'Sent (IST)'}</th>
+                <th className="py-2.5 px-3 font-semibold text-right">{lang === 'mr' ? 'जलद कृती' : 'Quick Action'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {mobileAlerts.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-ink-muted">
-                    No mobile booking alerts recorded yet. Click “Send Test Alert” or submit a booking to verify.
+                    {lang === 'mr'
+                      ? 'अद्याप कोणताही मोबाईल बुकिंग अलर्ट नोंदवलेला नाही. तपासण्यासाठी “चाचणी अलर्ट पाठवा” दाबा किंवा बुकिंग करा.'
+                      : 'No mobile booking alerts recorded yet. Click “Send Test Alert” or submit a booking to verify.'}
                   </td>
                 </tr>
               ) : (
                 mobileAlerts.map((alert) => {
-                  const badge = alertStatusBadge(alert.deliveryStatus);
+                  const badge = alertStatusBadge(alert.deliveryStatus, lang);
                   const waHref = normalizeWhatsAppHref(alert.recipientMobile, alert.messageBody);
                   return (
                     <tr key={alert.id} className="hover:bg-elevated/40 align-top">
@@ -517,7 +721,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
                         {alert.bookingReference}
                       </td>
                       <td className="py-2.5 px-3 text-ink-muted whitespace-nowrap">
-                        {formatAlertChannel(alert.channel)}
+                        {formatAlertChannel(alert.channel, lang)}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${badge.className}`}>
@@ -531,7 +735,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-3 font-mono-num text-ink-muted whitespace-nowrap">
-                        {new Date(alert.createdAt).toLocaleString('en-IN', {
+                        {new Date(alert.createdAt).toLocaleString(lang === 'mr' ? 'mr-IN' : 'en-IN', {
                           timeZone: 'Asia/Kolkata',
                           day: '2-digit',
                           month: 'short',
@@ -566,34 +770,59 @@ export const AdminSettingsTab: React.FC<Props> = ({
       {/* Holidays & Blocked Time */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card-surface p-5 md:p-6 space-y-4">
-          <h3 className="font-sans text-base font-bold text-ink">Holidays (Full-Day Closure)</h3>
+          <h3 className="font-sans text-base font-bold text-ink">
+            {lang === 'mr' ? 'सुट्ट्या (पूर्ण दिवस बंद)' : 'Holidays (Full-Day Closure)'}
+          </h3>
           <form onSubmit={handleAddHoliday} className="space-y-3">
             <div className="grid grid-cols-2 gap-2.5">
-              <input required type="date" value={holDate} onChange={(e) => setHolDate(e.target.value)} className="input-token px-3 py-2 text-xs font-mono-num min-h-[40px]" />
-              <input required value={holReason} onChange={(e) => setHolReason(e.target.value)} placeholder="Reason (e.g. Diwali)" className="input-token px-3 py-2 text-xs min-h-[40px]" />
+              <input
+                required
+                type="date"
+                value={holDate}
+                onChange={(e) => setHolDate(e.target.value)}
+                className="input-token px-3 py-2 text-xs font-mono-num min-h-[40px]"
+              />
+              <input
+                required
+                value={holReason}
+                onChange={(e) => setHolReason(e.target.value)}
+                placeholder={lang === 'mr' ? 'कारण (उदा. दिवाळी)' : 'Reason (e.g. Diwali)'}
+                className="input-token px-3 py-2 text-xs min-h-[40px]"
+              />
             </div>
-            <button type="submit" className="btn-secondary w-full py-2 text-xs min-h-[38px]">Add Holiday</button>
+            <button type="submit" className="btn-secondary w-full py-2 text-xs min-h-[38px]">
+              {lang === 'mr' ? 'सुट्टी जोडा' : 'Add Holiday'}
+            </button>
           </form>
           {holidays.length === 0 ? (
-            <p className="text-xs text-ink-muted">No holidays scheduled.</p>
+            <p className="text-xs text-ink-muted">
+              {lang === 'mr' ? 'कोणतीही सुट्टी नोंदवलेली नाही.' : 'No holidays scheduled.'}
+            </p>
           ) : (
             <ul className="divide-y divide-[var(--border)] text-xs">
               {holidays.map((h) => (
                 <li key={h.id} className="py-2.5 flex items-center justify-between gap-2">
                   <div>
-                    <span className="font-mono-num font-semibold text-ink">{formatDateReadable(h.date)}</span>
+                    <span className="font-mono-num font-semibold text-ink">{formatDateReadable(h.date, lang)}</span>
                     <span className="text-ink-muted ml-2">{h.reason}</span>
                   </div>
                   <button
                     type="button"
-                    aria-label="Remove holiday"
+                    aria-label={t.common.delete}
                     onClick={async () => {
                       try {
                         await cloudApi.admin.removeHoliday(h.id);
-                        toast('Holiday removed.');
+                        toast(lang === 'mr' ? 'सुट्टी काढली.' : 'Holiday removed.');
                         onRefresh();
                       } catch (err) {
-                        toast(err instanceof Error ? err.message : 'Could not remove holiday.', 'error');
+                        toast(
+                          err instanceof Error
+                            ? err.message
+                            : lang === 'mr'
+                              ? 'सुट्टी काढता आली नाही.'
+                              : 'Could not remove holiday.',
+                          'error'
+                        );
                       }
                     }}
                     className="text-[var(--status-danger)] p-1"
@@ -607,24 +836,54 @@ export const AdminSettingsTab: React.FC<Props> = ({
         </div>
 
         <div className="card-surface p-5 md:p-6 space-y-4">
-          <h3 className="font-sans text-base font-bold text-ink">Blocked Time Windows</h3>
+          <h3 className="font-sans text-base font-bold text-ink">
+            {lang === 'mr' ? 'बंद केलेल्या वेळा' : 'Blocked Time Windows'}
+          </h3>
           <form onSubmit={handleAddBlock} className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
-              <input required type="date" value={blkDate} onChange={(e) => setBlkDate(e.target.value)} className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]" />
-              <input required type="time" value={blkStart} onChange={(e) => setBlkStart(e.target.value)} className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]" />
-              <input required type="time" value={blkEnd} onChange={(e) => setBlkEnd(e.target.value)} className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]" />
+              <input
+                required
+                type="date"
+                value={blkDate}
+                onChange={(e) => setBlkDate(e.target.value)}
+                className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]"
+              />
+              <input
+                required
+                type="time"
+                value={blkStart}
+                onChange={(e) => setBlkStart(e.target.value)}
+                className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]"
+              />
+              <input
+                required
+                type="time"
+                value={blkEnd}
+                onChange={(e) => setBlkEnd(e.target.value)}
+                className="input-token px-2.5 py-2 text-xs font-mono-num min-h-[40px]"
+              />
             </div>
-            <input required value={blkReason} onChange={(e) => setBlkReason(e.target.value)} placeholder="Reason (e.g. Lunch break, Errand)" className="input-token w-full px-3 py-2 text-xs min-h-[40px]" />
-            <button type="submit" className="btn-secondary w-full py-2 text-xs min-h-[38px]">Block Time</button>
+            <input
+              required
+              value={blkReason}
+              onChange={(e) => setBlkReason(e.target.value)}
+              placeholder={lang === 'mr' ? 'कारण (उदा. वैयक्तिक काम)' : 'Reason (e.g. Lunch break, Errand)'}
+              className="input-token w-full px-3 py-2 text-xs min-h-[40px]"
+            />
+            <button type="submit" className="btn-secondary w-full py-2 text-xs min-h-[38px]">
+              {lang === 'mr' ? 'वेळ बंद करा' : 'Block Time'}
+            </button>
           </form>
           {blockedTimes.length === 0 ? (
-            <p className="text-xs text-ink-muted">No blocked windows scheduled.</p>
+            <p className="text-xs text-ink-muted">
+              {lang === 'mr' ? 'कोणतीही बंद वेळ नोंदवलेली नाही.' : 'No blocked windows scheduled.'}
+            </p>
           ) : (
             <ul className="divide-y divide-[var(--border)] text-xs">
               {blockedTimes.map((bl) => (
                 <li key={bl.id} className="py-2.5 flex items-center justify-between gap-2">
                   <div>
-                    <span className="font-mono-num font-semibold text-ink">{formatDateReadable(bl.date)}</span>
+                    <span className="font-mono-num font-semibold text-ink">{formatDateReadable(bl.date, lang)}</span>
                     <span className="font-mono-num text-ink-muted ml-2">
                       {formatMinutesTo12h(bl.startMinutes)}–{formatMinutesTo12h(bl.endMinutes)}
                     </span>
@@ -632,14 +891,21 @@ export const AdminSettingsTab: React.FC<Props> = ({
                   </div>
                   <button
                     type="button"
-                    aria-label="Remove blocked time"
+                    aria-label={t.common.delete}
                     onClick={async () => {
                       try {
                         await cloudApi.admin.removeBlockedTime(bl.id);
-                        toast('Blocked window removed.');
+                        toast(lang === 'mr' ? 'बंद केलेली वेळ काढली.' : 'Blocked window removed.');
                         onRefresh();
                       } catch (err) {
-                        toast(err instanceof Error ? err.message : 'Could not remove blocked time.', 'error');
+                        toast(
+                          err instanceof Error
+                            ? err.message
+                            : lang === 'mr'
+                              ? 'बंद केलेली वेळ काढता आली नाही.'
+                              : 'Could not remove blocked time.',
+                          'error'
+                        );
                       }
                     }}
                     className="text-[var(--status-danger)] p-1"

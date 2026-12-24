@@ -11,6 +11,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import {Modal} from '../../components/Modal';
+import {useApp} from '../../context/AppContext';
+import {
+  trCategory,
+  trOfferDesc,
+  trOfferTitle,
+  trServiceDesc,
+  trServiceName,
+} from '../../i18n/translations';
 import {formatCurrency} from '../../lib/time';
 import {cloudApi} from '../../repositories/cloudApiRepo';
 import type {OfferItem, SalonSettings, ServiceCategory, ServiceItem} from '../../types/salon';
@@ -32,6 +40,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
   toast,
   onRefresh,
 }) => {
+  const {lang, t} = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | ServiceCategory>('All');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -237,9 +246,11 @@ export const AdminCatalogTab: React.FC<Props> = ({
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-sans text-lg font-bold text-ink">Services & Pricing</h2>
+            <h2 className="font-sans text-lg font-bold text-ink">{t.admin.servicesPricing}</h2>
             <p className="text-xs text-ink-muted">
-              Add, edit, hide, duplicate, reorder, or remove services shown on your booking menu.
+              {lang === 'mr'
+                ? 'सेवा जोडा, बदला, लपवा, कॉपी करा, क्रम बदला किंवा हटवा.'
+                : 'Add, edit, hide, duplicate, reorder, or remove services shown on your booking menu.'}
             </p>
           </div>
           <button
@@ -248,7 +259,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
             className="btn-primary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-h-[40px] self-start sm:self-auto whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Service</span>
+            <span>{t.admin.addService}</span>
           </button>
         </div>
 
@@ -266,7 +277,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
                     : 'bg-surface border border-token text-ink-muted hover:text-ink'
                 }`}
               >
-                {cat}
+                {trCategory(cat, lang)}
               </button>
             ))}
           </div>
@@ -276,7 +287,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
               type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search services…"
+              placeholder={t.admin.searchServices}
               className="input-token w-full pl-9 pr-3 py-2 text-xs min-h-[38px]"
             />
           </div>
@@ -284,7 +295,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
 
         {filteredServices.length === 0 ? (
           <div className="card-surface p-8 text-center text-sm text-ink-muted">
-            No services match your current filter.
+            {lang === 'mr' ? 'या फिल्टरसाठी कोणतीही सेवा नाही.' : 'No services match your current filter.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -301,26 +312,26 @@ export const AdminCatalogTab: React.FC<Props> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                          <span>{s.category}</span>
+                          <span>{trCategory(s.category, lang)}</span>
                           <span>·</span>
-                          <span className="font-mono-num">{s.durationMinutes} min</span>
+                          <span className="font-mono-num">{s.durationMinutes} {t.common.min}</span>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
                               s.active ? 'status-success' : 'bg-elevated text-ink-muted'
                             }`}
                           >
-                            {s.active ? 'Active' : 'Hidden'}
+                            {s.active ? t.common.active : t.common.hidden}
                           </span>
                         </div>
                         <h3 className="font-sans text-base font-bold text-ink mt-1 leading-snug">
-                          {s.name}
+                          {trServiceName(s.name, lang)}
                         </h3>
                       </div>
                       <span className="font-mono-num text-base font-bold text-accent shrink-0">
                         {formatCurrency(s.price, settings.currencySymbol)}
                       </span>
                     </div>
-                    <p className="text-xs text-ink-muted leading-relaxed">{s.description}</p>
+                    <p className="text-xs text-ink-muted leading-relaxed">{trServiceDesc(s.description, lang)}</p>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-token">
@@ -332,7 +343,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
                         className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs min-h-[36px]"
                       >
                         <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit</span>
+                        <span>{t.common.edit}</span>
                       </button>
                       <button
                         type="button"
@@ -343,12 +354,12 @@ export const AdminCatalogTab: React.FC<Props> = ({
                         {s.active ? (
                           <>
                             <EyeOff className="w-3.5 h-3.5" />
-                            <span>Hide</span>
+                            <span>{t.common.hide}</span>
                           </>
                         ) : (
                           <>
                             <Eye className="w-3.5 h-3.5" />
-                            <span>Show</span>
+                            <span>{t.common.show}</span>
                           </>
                         )}
                       </button>
@@ -356,7 +367,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
                         type="button"
                         disabled={busy}
                         onClick={() => openDuplicateService(s)}
-                        title="Duplicate service"
+                        title={lang === 'mr' ? 'सेवा कॉपी करा' : 'Duplicate service'}
                         className="btn-secondary inline-flex items-center justify-center px-2.5 py-1.5 text-xs min-h-[36px]"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -408,8 +419,10 @@ export const AdminCatalogTab: React.FC<Props> = ({
       <section className="space-y-4 pt-4 border-t border-token">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="font-sans text-lg font-bold text-ink">Offers & Promo Codes</h2>
-            <p className="text-xs text-ink-muted">Configure discounts applied during customer checkout.</p>
+            <h2 className="font-sans text-lg font-bold text-ink">{t.admin.offersHeading}</h2>
+            <p className="text-xs text-ink-muted">
+              {lang === 'mr' ? 'ग्राहकांसाठी सूट आणि ऑफर कोड व्यवस्थापित करा.' : 'Configure discounts applied during customer checkout.'}
+            </p>
           </div>
           <button
             type="button"
@@ -417,51 +430,59 @@ export const AdminCatalogTab: React.FC<Props> = ({
             className="btn-secondary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-h-[38px] self-start sm:self-auto whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Offer</span>
+            <span>{t.admin.addOffer}</span>
           </button>
         </div>
 
         <div className="space-y-3">
           {offers.map((o) => {
+            const targetObj = services.find((s) => s.id === o.applicableServiceId);
             const target =
               o.applicableServiceId === 'all'
-                ? 'All services'
-                : services.find((s) => s.id === o.applicableServiceId)?.name || 'Selected service';
+                ? lang === 'mr' ? 'सर्व सेवा' : 'All services'
+                : targetObj ? trServiceName(targetObj.name, lang) : lang === 'mr' ? 'निवडलेली सेवा' : 'Selected service';
             return (
               <div key={o.id} className="card-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-num text-sm font-bold text-accent">{o.code}</span>
-                    <span className="text-xs text-ink-muted">· {o.discountPercent}% off · {target}</span>
+                    <span className="text-xs text-ink-muted">· {o.discountPercent}% · {target}</span>
                     <span
                       className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
                         o.active ? 'status-success' : 'bg-elevated text-ink-muted'
                       }`}
                     >
-                      {o.active ? 'Active' : 'Paused'}
+                      {o.active ? t.common.active : t.common.paused}
                     </span>
                   </div>
-                  <div className="text-sm font-semibold text-ink">{o.title}</div>
-                  <p className="text-xs text-ink-muted">{o.description}</p>
+                  <div className="text-sm font-semibold text-ink">{trOfferTitle(o.title, lang)}</div>
+                  <p className="text-xs text-ink-muted">{trOfferDesc(o.description, lang)}</p>
                 </div>
                 <div className="flex gap-2 shrink-0">
                   <button type="button" onClick={() => openEditOffer(o)} className="btn-secondary px-3 py-1.5 text-xs min-h-[36px]">
-                    Edit
+                    {t.common.edit}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
                       try {
                         await cloudApi.admin.deleteOffer(o.id);
-                        toast(`Deleted offer ${o.code}.`);
+                        toast(lang === 'mr' ? `ऑफर ${o.code} हटवली.` : `Deleted offer ${o.code}.`);
                         onRefresh();
                       } catch (err) {
-                        toast(err instanceof Error ? err.message : 'Unable to delete offer.', 'error');
+                        toast(
+                          err instanceof Error
+                            ? err.message
+                            : lang === 'mr'
+                              ? 'ऑफर हटवता आली नाही.'
+                              : 'Unable to delete offer.',
+                          'error'
+                        );
                       }
                     }}
                     className="btn-secondary px-3 py-1.5 text-xs min-h-[36px] text-[var(--status-danger)]"
                   >
-                    Delete
+                    {t.common.delete}
                   </button>
                 </div>
               </div>
@@ -474,13 +495,22 @@ export const AdminCatalogTab: React.FC<Props> = ({
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Delete Service"
-        subtitle={deleteTarget?.name}
+        title={lang === 'mr' ? 'सेवा हटवा' : 'Delete Service'}
+        subtitle={deleteTarget ? trServiceName(deleteTarget.name, lang) : undefined}
         maxWidthClass="max-w-sm"
       >
         <p className="text-sm text-ink-muted leading-relaxed">
-          Remove <strong className="text-ink">{deleteTarget?.name}</strong> from your salon catalog?
-          Existing bookings referencing it stay intact. You can also hide a service instead if you plan to offer it later.
+          {lang === 'mr' ? (
+            <>
+              तुमच्या सलून यादीतून <strong className="text-ink">{deleteTarget ? trServiceName(deleteTarget.name, lang) : ''}</strong> काढायची का?
+              या सेवेशी संबंधित आधीचे बुकिंग तसेच राहतील. तुम्हाला नंतर पुन्हा द्यायची असल्यास तुम्ही सेवा लपवू देखील शकता.
+            </>
+          ) : (
+            <>
+              Remove <strong className="text-ink">{deleteTarget?.name}</strong> from your salon catalog?
+              Existing bookings referencing it stay intact. You can also hide a service instead if you plan to offer it later.
+            </>
+          )}
         </p>
         <div className="flex gap-2 mt-5">
           <button
@@ -488,7 +518,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
             onClick={() => setDeleteTarget(null)}
             className="btn-secondary flex-1 py-2.5 text-sm"
           >
-            Cancel
+            {t.common.cancel}
           </button>
           <button
             type="button"
@@ -496,7 +526,7 @@ export const AdminCatalogTab: React.FC<Props> = ({
             onClick={confirmDeleteService}
             className="flex-1 py-2.5 text-sm font-semibold rounded-xl bg-[var(--status-danger)] text-white hover:opacity-90 disabled:opacity-50"
           >
-            Delete
+            {t.common.delete}
           </button>
         </div>
       </Modal>
@@ -505,42 +535,101 @@ export const AdminCatalogTab: React.FC<Props> = ({
       <Modal
         open={srvModal}
         onClose={() => setSrvModal(false)}
-        title={editSrvId ? 'Edit Service' : 'Add New Service'}
+        title={
+          editSrvId
+            ? lang === 'mr'
+              ? 'सेवा संपादित करा'
+              : 'Edit Service'
+            : lang === 'mr'
+              ? 'नवीन सेवा जोडा'
+              : 'Add New Service'
+        }
       >
         <form onSubmit={saveService} className="space-y-4">
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Service name</label>
-            <input required value={srvName} onChange={(e) => setSrvName(e.target.value)} placeholder="e.g. Classic Haircut" className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'सेवेचे नाव' : 'Service name'}
+            </label>
+            <input
+              required
+              value={srvName}
+              onChange={(e) => setSrvName(e.target.value)}
+              placeholder={lang === 'mr' ? 'उदा. क्लासिक हेअरकट' : 'e.g. Classic Haircut'}
+              className="input-token w-full px-3 py-2 text-sm min-h-[42px]"
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Category</label>
-              <select value={srvCategory} onChange={(e) => setSrvCategory(e.target.value as ServiceCategory)} className="input-token w-full px-2.5 py-2 text-sm min-h-[42px]">
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'श्रेणी' : 'Category'}
+              </label>
+              <select
+                value={srvCategory}
+                onChange={(e) => setSrvCategory(e.target.value as ServiceCategory)}
+                className="input-token w-full px-2.5 py-2 text-sm min-h-[42px]"
+              >
                 {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
+                  <option key={c} value={c}>
+                    {trCategory(c, lang)}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Price ({settings.currencySymbol})</label>
-              <input required type="number" min={0} value={srvPrice} onChange={(e) => setSrvPrice(e.target.value)} className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? `दर (${settings.currencySymbol})` : `Price (${settings.currencySymbol})`}
+              </label>
+              <input
+                required
+                type="number"
+                min={0}
+                value={srvPrice}
+                onChange={(e) => setSrvPrice(e.target.value)}
+                className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Minutes</label>
-              <input required type="number" min={10} step={5} value={srvDuration} onChange={(e) => setSrvDuration(e.target.value)} className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'मिनिटे' : 'Minutes'}
+              </label>
+              <input
+                required
+                type="number"
+                min={10}
+                step={5}
+                value={srvDuration}
+                onChange={(e) => setSrvDuration(e.target.value)}
+                className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
             </div>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Description</label>
-            <textarea rows={2} value={srvDesc} onChange={(e) => setSrvDesc(e.target.value)} className="input-token w-full px-3 py-2 text-sm" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'वर्णन' : 'Description'}
+            </label>
+            <textarea
+              rows={2}
+              value={srvDesc}
+              onChange={(e) => setSrvDesc(e.target.value)}
+              className="input-token w-full px-3 py-2 text-sm"
+            />
           </div>
           <label className="flex items-center gap-2 text-sm text-ink">
-            <input type="checkbox" checked={srvActive} onChange={(e) => setSrvActive(e.target.checked)} className="w-4 h-4 accent-[var(--accent)]" />
-            <span>Visible for customer booking</span>
+            <input
+              type="checkbox"
+              checked={srvActive}
+              onChange={(e) => setSrvActive(e.target.checked)}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <span>{lang === 'mr' ? 'ग्राहक बुकिंगसाठी दृश्यमान' : 'Visible for customer booking'}</span>
           </label>
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => setSrvModal(false)} className="btn-secondary flex-1 py-2.5 text-sm">Cancel</button>
-            <button type="submit" className="btn-primary flex-1 py-2.5 text-sm">Save Service</button>
+            <button type="button" onClick={() => setSrvModal(false)} className="btn-secondary flex-1 py-2.5 text-sm">
+              {t.common.cancel}
+            </button>
+            <button type="submit" className="btn-primary flex-1 py-2.5 text-sm">
+              {lang === 'mr' ? 'सेवा जतन करा' : 'Save Service'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -549,43 +638,100 @@ export const AdminCatalogTab: React.FC<Props> = ({
       <Modal
         open={offModal}
         onClose={() => setOffModal(false)}
-        title={editOffId ? 'Edit Offer' : 'Add Offer Code'}
+        title={
+          editOffId
+            ? lang === 'mr'
+              ? 'ऑफर संपादित करा'
+              : 'Edit Offer'
+            : lang === 'mr'
+              ? 'ऑफर कोड जोडा'
+              : 'Add Offer Code'
+        }
       >
         <form onSubmit={saveOffer} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Code</label>
-              <input required value={offCode} onChange={(e) => setOffCode(e.target.value.toUpperCase())} placeholder="ATUL20" className="input-token w-full px-3 py-2 text-sm font-mono-num uppercase min-h-[42px]" />
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'कोड' : 'Code'}
+              </label>
+              <input
+                required
+                value={offCode}
+                onChange={(e) => setOffCode(e.target.value.toUpperCase())}
+                placeholder="ATUL20"
+                className="input-token w-full px-3 py-2 text-sm font-mono-num uppercase min-h-[42px]"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-ink block">Discount %</label>
-              <input required type="number" min={1} max={90} value={offPct} onChange={(e) => setOffPct(e.target.value)} className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]" />
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'सूट %' : 'Discount %'}
+              </label>
+              <input
+                required
+                type="number"
+                min={1}
+                max={90}
+                value={offPct}
+                onChange={(e) => setOffPct(e.target.value)}
+                className="input-token w-full px-3 py-2 text-sm font-mono-num min-h-[42px]"
+              />
             </div>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Title</label>
-            <input required value={offTitle} onChange={(e) => setOffTitle(e.target.value)} className="input-token w-full px-3 py-2 text-sm min-h-[42px]" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'शीर्षक' : 'Title'}
+            </label>
+            <input
+              required
+              value={offTitle}
+              onChange={(e) => setOffTitle(e.target.value)}
+              className="input-token w-full px-3 py-2 text-sm min-h-[42px]"
+            />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Applies to</label>
-            <select value={offTarget} onChange={(e) => setOffTarget(e.target.value)} className="input-token w-full px-3 py-2 text-sm min-h-[42px]">
-              <option value="all">All Services</option>
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'कोणत्या सेवेवर लागू' : 'Applies to'}
+            </label>
+            <select
+              value={offTarget}
+              onChange={(e) => setOffTarget(e.target.value)}
+              className="input-token w-full px-3 py-2 text-sm min-h-[42px]"
+            >
+              <option value="all">{lang === 'mr' ? 'सर्व सेवा' : 'All Services'}</option>
               {services.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
+                <option key={s.id} value={s.id}>
+                  {trServiceName(s.name, lang)}
+                </option>
               ))}
             </select>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-ink block">Description</label>
-            <textarea rows={2} value={offDesc} onChange={(e) => setOffDesc(e.target.value)} className="input-token w-full px-3 py-2 text-sm" />
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'वर्णन' : 'Description'}
+            </label>
+            <textarea
+              rows={2}
+              value={offDesc}
+              onChange={(e) => setOffDesc(e.target.value)}
+              className="input-token w-full px-3 py-2 text-sm"
+            />
           </div>
           <label className="flex items-center gap-2 text-sm text-ink">
-            <input type="checkbox" checked={offActive} onChange={(e) => setOffActive(e.target.checked)} className="w-4 h-4 accent-[var(--accent)]" />
-            <span>Active</span>
+            <input
+              type="checkbox"
+              checked={offActive}
+              onChange={(e) => setOffActive(e.target.checked)}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <span>{t.common.active}</span>
           </label>
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => setOffModal(false)} className="btn-secondary flex-1 py-2.5 text-sm">Cancel</button>
-            <button type="submit" className="btn-primary flex-1 py-2.5 text-sm">Save Offer</button>
+            <button type="button" onClick={() => setOffModal(false)} className="btn-secondary flex-1 py-2.5 text-sm">
+              {t.common.cancel}
+            </button>
+            <button type="submit" className="btn-primary flex-1 py-2.5 text-sm">
+              {lang === 'mr' ? 'ऑफर जतन करा' : 'Save Offer'}
+            </button>
           </div>
         </form>
       </Modal>

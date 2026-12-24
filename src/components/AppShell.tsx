@@ -3,6 +3,7 @@ import {
   Bell,
   CalendarPlus,
   ClipboardList,
+  Globe,
   Home,
   LayoutDashboard,
   Moon,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import {useApp} from '../context/AppContext';
 import type {AppRoute} from '../hooks/useRouter';
+import {trBrand} from '../i18n/translations';
 
 interface NavProps {
   route: AppRoute;
@@ -22,40 +24,43 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
   navigate,
   children,
 }) => {
-  const {user, settings, unreadCount, resolvedDark, setTheme} = useApp();
+  const {user, settings, unreadCount, resolvedDark, setTheme, lang, setLang, t} = useApp();
   const isAdmin = user?.role === 'admin';
-  const brandName = settings?.brandName || 'Atul Salon';
+  const brandName = trBrand(settings?.brandName, lang);
 
   const desktopLinks: Array<{label: string; path: AppRoute; match: AppRoute[]}> = [
-    {label: 'Home', path: '/', match: ['/']},
-    {label: 'Book Slot', path: '/book', match: ['/book']},
-    {label: 'Gallery', path: '/gallery', match: ['/gallery']},
-    {label: 'Contact', path: '/contact', match: ['/contact']},
+    {label: t.nav.home, path: '/', match: ['/']},
+    {label: t.nav.bookSlot, path: '/book', match: ['/book']},
+    {label: t.nav.gallery, path: '/gallery', match: ['/gallery']},
+    {label: t.nav.contact, path: '/contact', match: ['/contact']},
     ...(isAdmin
-      ? [{label: 'Admin', path: '/admin' as AppRoute, match: ['/admin' as AppRoute]}]
+      ? [{label: t.nav.admin, path: '/admin' as AppRoute, match: ['/admin' as AppRoute]}]
       : user
-      ? [{label: 'Bookings', path: '/bookings' as AppRoute, match: ['/bookings' as AppRoute, '/notifications' as AppRoute]}]
+      ? [{label: t.nav.bookings, path: '/bookings' as AppRoute, match: ['/bookings' as AppRoute, '/notifications' as AppRoute]}]
       : []),
   ];
 
   const mobileTabs: Array<{
+    key: 'home' | 'book' | 'bookings' | 'admin' | 'profile';
     label: string;
     path: AppRoute;
     icon: React.FC<{className?: string}>;
     badge?: number;
   }> = [
-    {label: 'Home', path: '/', icon: Home},
-    {label: 'Book', path: '/book', icon: CalendarPlus},
+    {key: 'home', label: t.nav.home, path: '/', icon: Home},
+    {key: 'book', label: t.nav.book, path: '/book', icon: CalendarPlus},
     {
-      label: 'Bookings',
+      key: 'bookings',
+      label: t.nav.bookings,
       path: user ? '/bookings' : '/login',
       icon: ClipboardList,
     },
     ...(isAdmin
-      ? [{label: 'Admin', path: '/admin' as AppRoute, icon: LayoutDashboard}]
+      ? [{key: 'admin' as const, label: t.nav.admin, path: '/admin' as AppRoute, icon: LayoutDashboard}]
       : []),
     {
-      label: 'Profile',
+      key: 'profile',
+      label: t.nav.profile,
       path: user ? '/profile' : '/login',
       icon: User,
       badge: user ? unreadCount : 0,
@@ -67,32 +72,32 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
   };
 
   return (
-    <div className="min-h-dvh flex flex-col bg-ground text-ink">
+    <div className="min-h-dvh flex flex-col bg-ground text-ink transition-colors duration-200">
       {/* Desktop & Mobile Compact Sticky Header */}
-      <header className="sticky top-0 z-30 h-14 md:h-[68px] border-b border-token bg-surface/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-4 md:gap-8">
+      <header className="sticky top-0 z-30 h-14 md:h-[68px] border-b border-token bg-surface/95 backdrop-blur-md transition-colors duration-200">
+        <div className="max-w-6xl mx-auto h-full px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-6">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 group focus-visible:rounded-lg"
+            className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 min-w-0 group focus-visible:rounded-lg"
           >
-            <span className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white border border-token p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
+            <span className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white border border-token p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-transform duration-200 group-hover:scale-105">
               <img
                 src="/assets/aistudio/barber_8d27f3a7.jpeg"
                 alt={`${brandName} logo`}
                 className="w-full h-full object-contain"
               />
             </span>
-            <span className="font-display text-lg md:text-xl font-bold tracking-tight text-ink">
+            <span className="font-display text-base sm:text-lg md:text-xl font-bold tracking-tight text-ink truncate max-w-[96px] sm:max-w-none">
               {brandName}
             </span>
           </button>
 
           {/* Zone 2: Desktop Single-Line Navigation Links */}
           <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            aria-label={t.nav.primaryNav}
+            className="hidden md:flex items-center gap-5 lg:gap-7 text-sm font-medium"
           >
             {desktopLinks.map((link) => {
               const active = link.match.includes(route);
@@ -107,20 +112,56 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
                 >
                   {link.label}
                   {active && (
-                    <span className="absolute left-0 right-0 -bottom-[2px] h-[2px] rounded-full bg-accent" />
+                    <span className="absolute left-0 right-0 -bottom-[2px] h-[2px] rounded-full bg-accent transition-all duration-200" />
                   )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Primary Action (Login / User) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Language Switcher, Theme Toggle & Primary Action */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* English / मराठी Translation Box */}
+            <div
+              role="group"
+              aria-label={t.common.languageLabel}
+              className="inline-flex items-center rounded-xl border border-token bg-elevated/70 p-0.5 h-[36px] sm:h-[38px] shrink-0 transition-colors"
+            >
+              <Globe
+                aria-hidden="true"
+                className="hidden sm:inline-block w-3.5 h-3.5 text-ink-muted ml-1.5 mr-1 shrink-0"
+              />
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                aria-pressed={lang === 'en'}
+                className={`px-2 py-1 rounded-[9px] text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all duration-200 min-h-[28px] sm:min-h-[30px] ${
+                  lang === 'en'
+                    ? 'bg-accent shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('mr')}
+                aria-pressed={lang === 'mr'}
+                className={`px-2 py-1 rounded-[9px] text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-all duration-200 min-h-[28px] sm:min-h-[30px] ${
+                  lang === 'mr'
+                    ? 'bg-accent shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                मराठी
+              </button>
+            </div>
+
             {user && (
               <button
                 type="button"
                 onClick={() => navigate('/notifications')}
-                aria-label={`Notifications (${unreadCount} unread)`}
+                aria-label={`${t.nav.notifications} (${unreadCount})`}
                 className="hidden md:inline-flex relative min-h-[38px] min-w-[38px] items-center justify-center rounded-xl text-ink-muted hover:text-ink hover:bg-elevated transition-colors"
               >
                 <Bell className="w-[18px] h-[18px]" />
@@ -131,19 +172,29 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
                 )}
               </button>
             )}
+
+            {/* Dark / Light Theme Toggle (All Screen Sizes) */}
             <button
               type="button"
               onClick={toggleThemeQuick}
-              aria-label={resolvedDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-ink-muted hover:text-ink hover:bg-elevated transition-colors"
+              aria-label={resolvedDark ? t.common.switchToLight : t.common.switchToDark}
+              title={resolvedDark ? t.common.switchToLight : t.common.switchToDark}
+              className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border border-token bg-elevated/70 text-ink hover:border-accent hover:text-accent transition-all duration-200 shrink-0"
             >
-              {resolvedDark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+              <span key={resolvedDark ? 'sun' : 'moon'} className="animate-theme-icon inline-flex">
+                {resolvedDark ? (
+                  <Sun className="w-[17px] h-[17px] text-accent" />
+                ) : (
+                  <Moon className="w-[17px] h-[17px]" />
+                )}
+              </span>
             </button>
+
             {user ? (
               <button
                 type="button"
                 onClick={() => navigate(route === '/profile' ? (isAdmin ? '/admin' : '/bookings') : '/profile')}
-                className="btn-secondary px-3.5 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
+                className="btn-secondary px-2.5 sm:px-3.5 py-2 text-xs md:text-sm min-h-[36px] sm:min-h-[38px] whitespace-nowrap shrink-0 max-w-[92px] sm:max-w-none truncate"
               >
                 {user.firstName}
               </button>
@@ -152,16 +203,16 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
                 <button
                   type="button"
                   onClick={() => navigate('/signup')}
-                  className="hidden sm:inline-flex btn-secondary px-3.5 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
+                  className="hidden lg:inline-flex btn-secondary px-3.5 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
                 >
-                  Sign Up
+                  {t.common.signUp}
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/login')}
-                  className="btn-primary px-4 py-2 text-xs md:text-sm min-h-[38px] whitespace-nowrap shrink-0"
+                  className="btn-primary px-3 sm:px-4 py-2 text-xs md:text-sm min-h-[36px] sm:min-h-[38px] whitespace-nowrap shrink-0"
                 >
-                  Login
+                  {t.common.login}
                 </button>
               </div>
             )}
@@ -174,8 +225,8 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
 
       {/* Mobile Fixed Bottom Navigation Bar (< 768px) */}
       <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-token bg-surface/95 backdrop-blur-md pb-safe"
+        aria-label={t.nav.mobileNav}
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-token bg-surface/95 backdrop-blur-md pb-safe transition-colors duration-200"
       >
         <div
           className={`grid items-center h-[60px] ${
@@ -185,12 +236,14 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const active =
-              route === tab.path ||
-              (tab.label === 'Bookings' && route === '/bookings') ||
-              (tab.label === 'Profile' && (route === '/profile' || route === '/notifications'));
+              (tab.key === 'home' && route === '/') ||
+              (tab.key === 'book' && route === '/book') ||
+              (tab.key === 'bookings' && route === '/bookings') ||
+              (tab.key === 'admin' && route === '/admin') ||
+              (tab.key === 'profile' && (route === '/profile' || route === '/notifications'));
             return (
               <button
-                key={tab.label}
+                key={tab.key}
                 type="button"
                 onClick={() => navigate(tab.path)}
                 className={`relative flex flex-col items-center justify-center min-h-[44px] h-full gap-0.5 transition-colors ${
@@ -205,7 +258,7 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
                     </span>
                   ) : null}
                 </span>
-                <span className={`text-[11px] leading-tight whitespace-nowrap ${active ? 'font-semibold' : 'font-medium'}`}>
+                <span className={`text-[10px] sm:text-[11px] leading-tight whitespace-nowrap ${active ? 'font-semibold' : 'font-medium'}`}>
                   {tab.label}
                 </span>
               </button>
