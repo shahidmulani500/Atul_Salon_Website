@@ -18,7 +18,7 @@ export function buildSeedDatabase(): SalonDatabaseSnapshot {
     settings: {
       brandName: 'Atul Salon',
       ownerName: 'Atul Tathe',
-      mobile: '9028502770',
+      mobile: '9890717399',
       address: 'Hutatma Chowk, Daund-413801, Maharashtra',
       currencySymbol: '₹',
       timezone: 'Asia/Kolkata',

@@ -14,7 +14,7 @@ export function buildUpiPaymentUri(params: {
 }): string {
   const qs = new URLSearchParams({
     pa: params.upiId.trim(),
-    pn: params.payeeName.trim() || 'Atul Salon',
+    pn: params.payeeName.trim() || 'Salon',
     am: params.amount.toFixed(2),
     cu: 'INR',
     tn: params.note.trim().slice(0, 60),

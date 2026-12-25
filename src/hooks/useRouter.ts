@@ -12,7 +12,8 @@ export type AppRoute =
   | '/bookings'
   | '/notifications'
   | '/profile'
-  | '/admin';
+  | '/admin'
+  | '/quick-action';
 
 const VALID_ROUTES: AppRoute[] = [
   '/',
@@ -27,6 +28,7 @@ const VALID_ROUTES: AppRoute[] = [
   '/notifications',
   '/profile',
   '/admin',
+  '/quick-action',
 ];
 
 function parseLocation(): {route: AppRoute; search: URLSearchParams} {

@@ -7,7 +7,7 @@ export const PrivacyPage: React.FC<{navigate: (to: string) => void}> = ({navigat
   const {settings, lang, t} = useApp();
   const brand = trBrand(settings?.brandName, lang);
   const owner = trOwner(settings?.ownerName, lang);
-  const mobile = settings?.mobile || '9028502770';
+  const mobile = settings?.mobile || '';
   const address = trAddress(settings?.address, lang);
 
   return (
@@ -50,9 +50,13 @@ export const PrivacyPage: React.FC<{navigate: (to: string) => void}> = ({navigat
           <h2 className="font-sans text-base font-bold text-ink">{t.privacy.s5Title}</h2>
           <p>
             {fmt(t.privacy.s5Body, {owner})}
-            <a href={`tel:+91${mobile}`} className="font-mono-num text-accent hover:underline">
-              +91 {mobile}
-            </a>{' '}
+            {mobile ? (
+              <>
+                <a href={`tel:+91${mobile}`} className="font-mono-num text-accent hover:underline">
+                  +91 {mobile}
+                </a>{' '}
+              </>
+            ) : null}
             {t.privacy.orVisit} {address}.
           </p>
         </section>

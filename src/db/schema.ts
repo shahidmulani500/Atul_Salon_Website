@@ -1,3 +1,4 @@
+import {sql} from 'drizzle-orm';
 import {
   boolean,
   integer,
@@ -5,6 +6,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const salonSettings = pgTable('salon_settings', {
@@ -26,9 +28,14 @@ export const salonSettings = pgTable('salon_settings', {
   slotIntervalMinutes: integer('slot_interval_minutes').notNull().default(15),
   cancellationNoticeHours: integer('cancellation_notice_hours').notNull().default(2),
   upiId: text('upi_id').notNull().default(''),
-  upiPayeeName: text('upi_payee_name').notNull().default('Atul Salon'),
+  upiPayeeName: text('upi_payee_name').notNull().default('Salon'),
+  logoUrl: text('logo_url').notNull().default('/assets/aistudio/barber_8d27f3a7.jpeg'),
+  maxAdvanceDays: integer('max_advance_days').notNull().default(30),
   notifyAdminSms: boolean('notify_admin_sms').notNull().default(true),
   notifyAdminWhatsapp: boolean('notify_admin_whatsapp').notNull().default(true),
+  autoAcceptBookings: boolean('auto_accept_bookings').notNull().default(false),
+  googleSheetId: text('google_sheet_id').notNull().default(''),
+  googleSheetTitle: text('google_sheet_title').notNull().default(''),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -97,9 +104,17 @@ export const bookings = pgTable('bookings', {
   paymentStatus: text('payment_status').notNull().default('unpaid'),
   utrNumber: text('utr_number'),
   upiPaidAt: text('upi_paid_at'),
+  alertStatus: text('alert_status').notNull().default('pending'),
+  alertError: text('alert_error'),
+  alertAttempts: integer('alert_attempts').notNull().default(0),
+  lastAlertAt: timestamp('last_alert_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex('bookings_active_start_unique')
+    .on(table.date, table.startMinutes)
+    .where(sql`${table.status} IN ('Pending', 'Confirmed')`),
+]);
 
 export const holidays = pgTable('holidays', {
   id: text('id').primaryKey(),
@@ -150,6 +165,17 @@ export const adminMobileAlerts = pgTable('admin_mobile_alerts', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const bookingActionTokens = pgTable('booking_action_tokens', {
+  tokenHash: text('token_hash').primaryKey(), // SHA-256 hex of opaque qat_ mobile quick-action token
+  bookingId: text('booking_id')
+    .notNull()
+    .references(() => bookings.id, {onDelete: 'cascade'}),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  actionTaken: text('action_taken'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const adminAccounts = pgTable('admin_accounts', {
   id: serial('id').primaryKey(),
   username: text('username').notNull().unique(),
@@ -176,5 +202,15 @@ export const customerSessions = pgTable('customer_sessions', {
     .notNull()
     .references(() => users.id, {onDelete: 'cascade'}),
   expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const passwordResetTokens = pgTable('password_reset_tokens', {
+  tokenHash: text('token_hash').primaryKey(), // SHA-256 hex of opaque rst_ token
+  userId: integer('user_id')
+    .notNull()
+    .references(() => users.id, {onDelete: 'cascade'}),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });

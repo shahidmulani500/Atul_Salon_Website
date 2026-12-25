@@ -56,6 +56,28 @@ export function getDayOfWeek(dateStr: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
+/** Validates YYYY-MM-DD strictly without Date rollover (e.g. rejects 2026-02-31) */
+export function isValidCalendarDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/** Checks that dateStr is today..today+maxAdvanceDays in IST */
+export function isWithinAdvanceWindow(dateStr: string, maxAdvanceDays = 30): boolean {
+  if (!isValidCalendarDate(dateStr)) return false;
+  const today = getNowIST().date;
+  const clampedDays = Math.max(1, Math.min(365, Math.floor(maxAdvanceDays || 30)));
+  const maxDate = addDaysToDateStr(today, clampedDays);
+  return dateStr >= today && dateStr <= maxDate;
+}
+
 export function isWeekend(dateStr: string): boolean {
   const dow = getDayOfWeek(dateStr);
   return dow === 0 || dow === 6;

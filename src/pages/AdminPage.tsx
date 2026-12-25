@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {FileSpreadsheet, LogOut, Plus} from 'lucide-react';
+import {BellRing, FileSpreadsheet, LogOut, Plus} from 'lucide-react';
+import {AdminLivePopupHost} from '../components/AdminLivePopupHost';
 import {Modal} from '../components/Modal';
 import {useApp} from '../context/AppContext';
 import {
@@ -54,6 +55,19 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
   const [adminIdentity, setAdminIdentity] = useState<AdminIdentity | null>(null);
 
   const [tab, setTab] = useState<AdminTab>('appointments');
+  const [focusedBookingId, setFocusedBookingId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('booking');
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const target = new URLSearchParams(window.location.search).get('booking');
+    if (target) {
+      setFocusedBookingId(target);
+      setTab('appointments');
+    }
+  }, [adminIdentity, dbTick]);
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [allServices, setAllServices] = useState<ServiceItem[]>([]);
@@ -80,6 +94,11 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
   const [wiStartMin, setWiStartMin] = useState<number | null>(null);
   const [wiMethod, setWiMethod] = useState<PaymentMethod>('cash');
   const [wiSaving, setWiSaving] = useState(false);
+
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [testingPopup, setTestingPopup] = useState(false);
 
   // Always require explicit Admin username & password session token (`adm_...`) on entry
   useEffect(() => {
@@ -228,6 +247,69 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
     toast('Admin Portal locked.', 'info');
   };
 
+  const handleEnableMobilePopup = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      toast(
+        lang === 'mr'
+          ? 'इन-ॲप पॉप-अप आणि ध्वनी अलर्ट आधीपासून सुरू आहेत.'
+          : 'In-app mobile pop-up cards and sound alerts are active whenever this portal is open.',
+        'info'
+      );
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPerm(result);
+      if (result === 'granted') {
+        const mobSuffix = settings?.mobile ? ` (+91 ${settings.mobile})` : '';
+        toast(
+          lang === 'mr'
+            ? `मोबाईल पॉप-अप सूचना सुरू झाल्या${mobSuffix}.`
+            : `Mobile pop-up notifications enabled${mobSuffix}.`
+        );
+      } else {
+        toast(
+          lang === 'mr'
+            ? 'ब्राउझर सूचना नाकारल्या गेल्या, तरीही इन-ॲप पॉप-अप आणि ध्वनी अलर्ट सुरू राहतील.'
+            : 'Browser permission blocked; in-app pop-up cards and chime alerts remain active.',
+          'info'
+        );
+      }
+    } catch {
+      toast(
+        lang === 'mr'
+          ? 'इन-ॲप पॉप-अप अलर्ट सुरू आहेत.'
+          : 'In-app pop-up alerts remain active.',
+        'info'
+      );
+    }
+  };
+
+  const handleTestPopupAlert = async () => {
+    setTestingPopup(true);
+    try {
+      await cloudApi.admin.sendTestAlert();
+      const targetMobile = settings?.mobile ? `+91 ${settings.mobile}` : lang === 'mr' ? 'ॲडमिन मोबाईल' : 'admin mobile';
+      toast(
+        lang === 'mr'
+          ? `${targetMobile} साठी थेट पॉप-अप संदेश पाठवला.`
+          : `Live mobile pop-up sent for ${targetMobile}.`
+      );
+      refreshAll();
+    } catch (err) {
+      toast(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+            ? 'चाचणी पॉप-अप पाठवता आला नाही.'
+            : 'Could not trigger test pop-up.',
+        'error'
+      );
+    } finally {
+      setTestingPopup(false);
+    }
+  };
+
   if (authChecking) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center text-xs text-ink-muted">
@@ -239,7 +321,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
   if (!adminIdentity) {
     return (
       <AdminLoginView
-        brandName={settings?.brandName || 'Atul Salon'}
+        brandName={settings?.brandName || 'Salon'}
         setupRequired={setupRequired}
         envConfigured={envConfigured}
         onAuthenticated={(identity) => {
@@ -262,10 +344,38 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
           <h1 className="text-3xl md:text-4xl font-bold text-ink">{t.admin.title}</h1>
           <p className="text-xs md:text-sm text-ink-muted mt-1">
             {trBrand(settings.brandName, lang)} · {t.admin.signedInAs}{' '}
-            <span className="font-mono-num text-ink">{adminIdentity.username}</span> · Asia/Kolkata ({t.common.ist})
+            <span className="font-mono-num text-ink">{adminIdentity.username}</span> ·{' '}
+            <span className="font-mono-num text-ink">+91 {settings.mobile}</span> · Asia/Kolkata ({t.common.ist})
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={handleEnableMobilePopup}
+              className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
+            >
+              <BellRing className="w-4 h-4 text-accent" />
+              <span>{lang === 'mr' ? 'मोबाईल पॉप-अप सुरू करा' : 'Enable Mobile Pop-Up'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={testingPopup}
+            onClick={handleTestPopupAlert}
+            className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs min-h-[40px] whitespace-nowrap"
+          >
+            <BellRing className="w-4 h-4 text-accent" />
+            <span>
+              {testingPopup
+                ? lang === 'mr'
+                  ? 'पाठवत आहे…'
+                  : 'Sending…'
+                : lang === 'mr'
+                  ? 'चाचणी पॉप-अप'
+                  : 'Test Pop-Up'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={handleExcelDownload}
@@ -365,6 +475,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
               settings={settings}
               holidays={holidays}
               blockedTimes={blockedTimes}
+              focusedBookingId={focusedBookingId}
               toast={toast}
               onRefresh={refreshAll}
             />
@@ -525,6 +636,7 @@ export const AdminPage: React.FC<{navigate: (to: string) => void}> = ({navigate}
           </div>
         </form>
       </Modal>
+      <AdminLivePopupHost navigate={navigate} />
     </div>
   );
 };

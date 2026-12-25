@@ -91,7 +91,7 @@ export const HomePage: React.FC<{navigate: (to: string) => void}> = ({navigate})
                 </a>
                 <a
                   href={`https://wa.me/91${settings.mobile}?text=${encodeURIComponent(
-                    'Hi Atul Salon, I would like to inquire about an appointment.'
+                    `Hi ${settings.brandName}, I would like to inquire about an appointment.`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"

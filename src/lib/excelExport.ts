@@ -3,7 +3,7 @@ import type {SalonDatabaseSnapshot} from '../types/salon';
 import {formatMinutesTo12h, getNowIST} from './time';
 
 /**
- * Generates and downloads a multi-sheet Excel (.xlsx) backup of all Atul Salon data.
+ * Generates and downloads a multi-sheet Excel (.xlsx) backup of all salon data.
  * Accessible strictly from the Admin Portal per owner requirement.
  */
 export function downloadSalonExcelBackup(snapshot: SalonDatabaseSnapshot): string {
@@ -135,7 +135,12 @@ export function downloadSalonExcelBackup(snapshot: SalonDatabaseSnapshot): strin
   const wsSettings = XLSX.utils.json_to_sheet(settingsRows);
   XLSX.utils.book_append_sheet(wb, wsSettings, 'Settings');
 
-  const fileName = `Atul-Salon-Backup-${getNowIST().date}.xlsx`;
+  const slug =
+    (s.brandName || 'Salon')
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'Salon';
+  const fileName = `${slug}-Backup-${getNowIST().date}.xlsx`;
   XLSX.writeFile(wb, fileName);
   return fileName;
 }

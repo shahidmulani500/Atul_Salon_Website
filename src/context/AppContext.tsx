@@ -3,6 +3,7 @@ import {onAuthStateChanged} from 'firebase/auth';
 import {
   getTranslations,
   LANG_STORAGE_KEY,
+  trBrand,
   type AppLanguage,
   type TranslationDict,
 } from '../i18n/translations';
@@ -166,9 +167,19 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
       refreshAll();
     };
     window.addEventListener('atul-salon-db-changed', onChange);
+
+    let es: EventSource | null = null;
+    if (typeof window !== 'undefined' && 'EventSource' in window) {
+      es = new EventSource('/api/realtime/slots');
+      es.addEventListener('slot:changed', () => {
+        refreshAll();
+      });
+    }
+
     return () => {
       unsubscribe();
       window.removeEventListener('atul-salon-db-changed', onChange);
+      es?.close();
     };
   }, [refreshAll]);
 
@@ -185,11 +196,22 @@ export const AppProvider: React.FC<{children: React.ReactNode}> = ({children}) =
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    document.title =
+    const displayBrand = trBrand(settings?.brandName || 'Salon', lang);
+    const title =
       lang === 'mr'
-        ? 'अतुल सलून — अचूक ग्रूमिंग आणि बुकिंग'
-        : 'Atul Salon — Precision Grooming & Booking';
-  }, [lang]);
+        ? `${displayBrand} — अचूक ग्रूमिंग आणि बुकिंग`
+        : `${displayBrand} — Precision Grooming & Booking`;
+    document.title = title;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute(
+        'content',
+        lang === 'mr'
+          ? `${displayBrand} — थेट स्लॉट उपलब्धता, रास्त दर आणि तत्काळ अपॉइंटमेंट बुकिंग.`
+          : `${displayBrand} — live chair availability, transparent pricing, and instant appointment booking.`
+      );
+    }
+  }, [lang, settings?.brandName]);
 
   const setLang = useCallback((next: AppLanguage) => {
     setLangState(next);

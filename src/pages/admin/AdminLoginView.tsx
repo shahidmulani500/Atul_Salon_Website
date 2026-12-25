@@ -3,7 +3,6 @@ import {ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck} from 'lucide-react'
 import {useApp} from '../../context/AppContext';
 import {fmt, trBrand} from '../../i18n/translations';
 import type {AdminIdentity} from '../../lib/adminAuth';
-import {signInWithGoogle} from '../../lib/firebase';
 import {cloudApi} from '../../repositories/cloudApiRepo';
 
 interface Props {
@@ -23,7 +22,7 @@ export const AdminLoginView: React.FC<Props> = ({
   onNavigateHome,
   toast,
 }) => {
-  const {lang, t} = useApp();
+  const {lang, t, settings} = useApp();
   const displayBrand = trBrand(brandName, lang);
   const [username, setUsername] = useState(setupRequired ? 'admin' : '');
   const [displayName, setDisplayName] = useState('Salon Owner');
@@ -76,38 +75,13 @@ export const AdminLoginView: React.FC<Props> = ({
     }
   };
 
-  const handleGoogleOwnerRecovery = async () => {
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      await signInWithGoogle();
-      const me = await cloudApi.adminAuth.getMe();
-      toast(
-        lang === 'mr'
-          ? 'मालक Google रिकव्हरीद्वारे साइन इन झाले.'
-          : 'Signed in via Owner Google recovery.'
-      );
-      onAuthenticated(me);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : lang === 'mr'
-            ? 'या Google खात्याला ॲडमिन प्रवेश नाही.'
-            : 'This Google account does not have Admin access.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     <div className="max-w-md mx-auto px-4 md:px-6 py-10 md:py-14 space-y-5">
       <div className="card-surface p-6 md:p-8 space-y-5">
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-xl bg-white border border-token p-1 flex items-center justify-center mx-auto overflow-hidden shadow-xs">
             <img
-              src="/assets/aistudio/barber_8d27f3a7.jpeg"
+              src={settings?.logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg'}
               alt={`${brandName} logo`}
               className="w-full h-full object-contain"
             />
@@ -139,7 +113,7 @@ export const AdminLoginView: React.FC<Props> = ({
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={lang === 'mr' ? 'उदा. अतुल ताठे' : 'e.g. Atul Tathe'}
+                placeholder={lang === 'mr' ? 'उदा. सलून मालक' : 'e.g. Salon Owner'}
                 className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
               />
             </div>
@@ -154,7 +128,7 @@ export const AdminLoginView: React.FC<Props> = ({
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={lang === 'mr' ? 'उदा. Atul2026' : 'e.g. Atul2026'}
+                placeholder={lang === 'mr' ? 'उदा. salon_admin' : 'e.g. salon_admin'}
                 className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[44px]"
               />
             </div>
@@ -273,17 +247,13 @@ export const AdminLoginView: React.FC<Props> = ({
             </div>
 
             {showForgot && (
-              <div className="rounded-xl bg-elevated border border-token px-3.5 py-3 text-[11px] text-ink-muted leading-relaxed space-y-2">
+              <div className="rounded-xl bg-elevated border border-token px-3.5 py-3 text-[11px] text-ink-muted leading-relaxed space-y-1.5">
                 <div className="font-semibold text-ink">{t.admin.recoveryTitle}</div>
-                <p>{t.admin.recoveryBody}</p>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleGoogleOwnerRecovery}
-                  className="btn-secondary w-full py-2 text-xs min-h-[38px]"
-                >
-                  {t.admin.recoverGoogle}
-                </button>
+                <p>
+                  {lang === 'mr'
+                    ? 'ॲडमिन लॉगिन फक्त युजरनेम आणि पासवर्डनेच उघडते. पासवर्ड विसरल्यास सर्व्हर सीक्रेटमधील ADMIN_USERNAME / ADMIN_PASSWORD अद्ययावत करा.'
+                    : 'Admin Panel login strictly requires the Admin username and password. If forgotten, reset credentials via server environment secrets (ADMIN_USERNAME / ADMIN_PASSWORD).'}
+                </p>
               </div>
             )}
 

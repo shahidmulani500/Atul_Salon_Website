@@ -131,6 +131,15 @@ export const cloudApi = {
       return parseJsonOrThrow(res);
     },
 
+    async resetPassword(input: {token: string; newPassword: string}): Promise<{message: string}> {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      });
+      return parseJsonOrThrow(res);
+    },
+
     async logout(): Promise<void> {
       try {
         if (getCustomerSessionToken()) {
@@ -397,6 +406,22 @@ export const cloudApi = {
       return data.booking;
     },
 
+    async retryBookingAlert(bookingId: string): Promise<{
+      booking: BookingRecord;
+      results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
+    }> {
+      const res = await adminFetch(
+        `/api/admin/bookings/${encodeURIComponent(bookingId)}/retry-alert`,
+        {method: 'POST'}
+      );
+      const data = await parseJsonOrThrow<{
+        booking: BookingRecord;
+        results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
+      }>(res);
+      notifyUpdated();
+      return data;
+    },
+
     async updatePaymentStatus(bookingId: string, paymentStatus: PaymentStatus): Promise<BookingRecord> {
       const res = await adminFetch(
         `/api/admin/bookings/${encodeURIComponent(bookingId)}/payment`,
@@ -513,11 +538,13 @@ export const cloudApi = {
     async sendTestAlert(): Promise<{
       results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
       providers: MobileAlertProviderStatus;
+      testBooking?: BookingRecord;
     }> {
       const res = await adminFetch('/api/admin/alerts/test', {method: 'POST'});
       const data = await parseJsonOrThrow<{
         results: Array<{channel: string; deliveryStatus: string; errorDetail?: string}>;
         providers: MobileAlertProviderStatus;
+        testBooking?: BookingRecord;
       }>(res);
       notifyUpdated();
       return data;
@@ -526,6 +553,34 @@ export const cloudApi = {
     async exportSnapshot(): Promise<SalonDatabaseSnapshot> {
       const res = await adminFetch('/api/admin/export-snapshot');
       return parseJsonOrThrow(res);
+    },
+  },
+
+  quickAction: {
+    async getDetails(token: string): Promise<{
+      booking: BookingRecord;
+      currencySymbol: string;
+      brandName: string;
+      alreadyUsed: boolean;
+      actionTaken: string | null;
+      expired: boolean;
+    }> {
+      const res = await adminFetch(`/api/quick-action?token=${encodeURIComponent(token)}`);
+      return parseJsonOrThrow(res);
+    },
+
+    async respond(params: {
+      token: string;
+      action: 'accept' | 'reject';
+      rejectionReason?: string;
+    }): Promise<{booking: BookingRecord; actionTaken: string}> {
+      const res = await adminFetch('/api/quick-action/respond', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      const data = await parseJsonOrThrow<{booking: BookingRecord; actionTaken: string}>(res);
+      notifyUpdated();
+      return data;
     },
   },
 };

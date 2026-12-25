@@ -1,4 +1,4 @@
-import {count} from 'drizzle-orm';
+import {count, eq} from 'drizzle-orm';
 import {buildSeedDatabase} from '../data/seed.ts';
 import {db} from './index.ts';
 import {
@@ -21,16 +21,20 @@ export async function ensureSeeded(): Promise<void> {
     const seed = buildSeedDatabase();
 
     // 1. Settings row (id = 1)
-    const [{total: settingsCount}] = await db.select({total: count()}).from(salonSettings);
-    if (Number(settingsCount) === 0) {
+    const existingSettings = await db.select().from(salonSettings).where(eq(salonSettings.id, 1)).limit(1);
+    if (existingSettings.length === 0) {
+      const brandName = (process.env['SALON_BRAND_NAME'] || '').trim() || seed.settings.brandName;
+      const ownerName = (process.env['SALON_OWNER_NAME'] || '').trim() || seed.settings.ownerName;
+      const mobile = (process.env['ADMIN_MOBILE'] || '').replace(/\D/g, '').slice(-10) || seed.settings.mobile;
+      const address = (process.env['SALON_ADDRESS'] || '').trim() || seed.settings.address;
       await db
         .insert(salonSettings)
         .values({
           id: 1,
-          brandName: seed.settings.brandName,
-          ownerName: seed.settings.ownerName,
-          mobile: seed.settings.mobile,
-          address: seed.settings.address,
+          brandName,
+          ownerName,
+          mobile,
+          address,
           currencySymbol: seed.settings.currencySymbol,
           timezone: seed.settings.timezone,
           weekdayOpen: seed.settings.weekdayHours.openTime,
@@ -44,9 +48,12 @@ export async function ensureSeeded(): Promise<void> {
           slotIntervalMinutes: seed.settings.slotIntervalMinutes,
           cancellationNoticeHours: seed.settings.cancellationNoticeHours,
           upiId: '',
-          upiPayeeName: seed.settings.upiPayeeName,
+          upiPayeeName: brandName,
+          logoUrl: '/assets/aistudio/barber_8d27f3a7.jpeg',
+          maxAdvanceDays: 30,
           notifyAdminSms: true,
           notifyAdminWhatsapp: true,
+          autoAcceptBookings: false,
         })
         .onConflictDoNothing();
     }

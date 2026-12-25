@@ -48,8 +48,11 @@ export interface SalonSettings {
   cancellationNoticeHours: number; // default 2
   upiId: string; // empty string keeps UPI switched off
   upiPayeeName: string;
+  logoUrl?: string;
+  maxAdvanceDays?: number;
   notifyAdminSms?: boolean;
   notifyAdminWhatsapp?: boolean;
+  autoAcceptBookings?: boolean;
 }
 
 export interface AdminMobileAlertRecord {
@@ -70,6 +73,7 @@ export interface MobileAlertProviderStatus {
   twilioSmsConfigured: boolean;
   twilioWhatsappConfigured: boolean;
   metaWhatsappConfigured: boolean;
+  whatsappWebhookReady?: boolean;
 }
 
 export interface ServiceItem {
@@ -154,6 +158,10 @@ export interface BookingRecord {
   paymentStatus: PaymentStatus;
   utrNumber?: string;
   upiPaidAt?: string;
+  alertStatus?: 'pending' | 'sent' | 'partial_failed' | 'failed';
+  alertError?: string;
+  alertAttempts?: number;
+  lastAlertAt?: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,5 +1,3 @@
-import {auth} from './firebase';
-
 /**
  * Holds the standalone Admin session token strictly in JS memory.
  * Never persisted to localStorage or sessionStorage.
@@ -14,6 +12,9 @@ export interface AdminIdentity {
 
 export function setAdminSessionToken(token: string | null): void {
   inMemoryAdminToken = token;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('atul-salon-admin-session-changed'));
+  }
 }
 
 export function getAdminSessionToken(): string | null {
@@ -22,25 +23,21 @@ export function getAdminSessionToken(): string | null {
 
 export function clearAdminSessionToken(): void {
   inMemoryAdminToken = null;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('atul-salon-admin-session-changed'));
+  }
 }
 
 /**
- * Calls Admin-protected API routes using either the in-memory standalone
- * Admin Bearer token (`adm_...`) or the signed-in Firebase Admin ID token.
+ * Calls Admin-protected API routes strictly using the in-memory standalone
+ * Admin Panel Bearer token (`adm_...`). Never falls back to customer/Firebase tokens.
  */
 export async function adminFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  if (inMemoryAdminToken) {
-    headers.set('Authorization', `Bearer ${inMemoryAdminToken}`);
-  } else {
-    await auth.authStateReady();
-    const user = auth.currentUser;
-    if (!user) {
-      throw new Error('Admin sign-in required.');
-    }
-    const idToken = await user.getIdToken();
-    headers.set('Authorization', `Bearer ${idToken}`);
+  if (!inMemoryAdminToken) {
+    throw new Error('Admin Panel login required.');
   }
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${inMemoryAdminToken}`);
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }

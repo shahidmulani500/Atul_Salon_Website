@@ -46,9 +46,10 @@ export const BookPage: React.FC<{
   const {settings, services, offers, holidays, user, toast, dbTick, lang, t} = useApp();
 
   const today = useMemo(() => getNowIST().date, []);
+  const chipDays = Math.max(1, Math.min(14, settings?.maxAdvanceDays ?? 14));
   const dateOptions = useMemo(
-    () => Array.from({length: 14}, (_, i) => addDaysToDateStr(today, i)),
-    [today]
+    () => Array.from({length: chipDays}, (_, i) => addDaysToDateStr(today, i)),
+    [today, chipDays]
   );
 
   const initialServiceId = search.get('service') || '';
@@ -86,6 +87,25 @@ export const BookPage: React.FC<{
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedBooking, setConfirmedBooking] = useState<BookingRecord | null>(null);
+
+  // Live sync confirmation screen when Admin accepts/rejects via WhatsApp or Admin Panel
+  useEffect(() => {
+    if (!confirmedBooking || !user) return;
+    let active = true;
+    cloudApi.bookings
+      .listMine()
+      .then((rows) => {
+        if (!active) return;
+        const fresh = rows.find((r) => r.id === confirmedBooking.id);
+        if (fresh && fresh.status !== confirmedBooking.status) {
+          setConfirmedBooking(fresh);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [dbTick, user, confirmedBooking?.id, confirmedBooking?.status]);
 
   // Sync default service once loaded
   useEffect(() => {
@@ -185,7 +205,7 @@ export const BookPage: React.FC<{
       upiId: settings.upiId,
       payeeName: settings.upiPayeeName || settings.brandName,
       amount: finalPrice,
-      note: `Atul Salon ${selectedService.name}`.slice(0, 50),
+      note: `${settings.brandName} ${selectedService.name}`.slice(0, 50),
     });
   }, [upiEnabled, settings, selectedService, finalPrice]);
 
@@ -337,18 +357,41 @@ export const BookPage: React.FC<{
   const ownerLabel = trOwner(settings.ownerName, lang);
 
   if (confirmedBooking) {
+    const isConfirmed = confirmedBooking.status === 'Confirmed' || confirmedBooking.status === 'Completed';
+    const isRejected = confirmedBooking.status === 'Rejected' || confirmedBooking.status === 'Cancelled';
     return (
       <div className="max-w-xl mx-auto px-4 md:px-6 py-10 md:py-16">
         <div className="card-surface p-6 md:p-8 space-y-6 text-center">
-          <div className="w-14 h-14 rounded-2xl status-success flex items-center justify-center mx-auto">
+          <div
+            className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto ${
+              isRejected ? 'status-danger' : 'status-success'
+            }`}
+          >
             <CheckCircle2 className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <h1 className="text-2xl md:text-3xl font-bold text-ink">
-              {t.book.slotHeldTitle}
+              {isConfirmed
+                ? lang === 'mr'
+                  ? 'बुकिंग निश्चित झाले!'
+                  : 'Booking Confirmed!'
+                : isRejected
+                  ? lang === 'mr'
+                    ? 'बुकिंग विनंती नाकारली'
+                    : 'Booking Request Declined'
+                  : t.book.slotHeldTitle}
             </h1>
             <p className="text-sm text-ink-muted">
-              {fmt(t.book.slotHeldSub, {ref: confirmedBooking.reference, owner: ownerLabel})}
+              {isConfirmed
+                ? lang === 'mr'
+                  ? `${ownerLabel} यांनी ${confirmedBooking.reference} स्वीकारले आहे.`
+                  : `${ownerLabel} confirmed booking ${confirmedBooking.reference}.`
+                : isRejected
+                  ? confirmedBooking.rejectionReason ||
+                    (lang === 'mr'
+                      ? 'हा स्लॉट आता इतर वेळांसाठी मोकळा झाला आहे.'
+                      : 'This slot has been released.')
+                  : fmt(t.book.slotHeldSub, {ref: confirmedBooking.reference, owner: ownerLabel})}
             </p>
           </div>
 
@@ -713,7 +756,7 @@ export const BookPage: React.FC<{
                   type="text"
                   value={offerInput}
                   onChange={(e) => setOfferInput(e.target.value.toUpperCase())}
-                  placeholder={offers[0]?.code || 'ATUL20'}
+                  placeholder={offers[0]?.code || 'PROMO20'}
                   className="input-token flex-1 px-3 py-2 text-xs font-mono-num uppercase min-h-[40px]"
                 />
                 <button

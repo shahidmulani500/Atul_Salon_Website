@@ -31,6 +31,7 @@ interface Props {
   settings: SalonSettings;
   holidays: HolidayItem[];
   blockedTimes: BlockedTimeItem[];
+  focusedBookingId?: string | null;
   toast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
   onRefresh: () => void;
 }
@@ -54,6 +55,7 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
   settings,
   holidays,
   blockedTimes,
+  focusedBookingId,
   toast,
   onRefresh,
 }) => {
@@ -127,6 +129,16 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
 
   const dateOptions = Array.from({length: 14}, (_, i) => addDaysToDateStr(today, i));
 
+  React.useEffect(() => {
+    if (!focusedBookingId) return;
+    setFilter('all');
+    const timer = setTimeout(() => {
+      const el = document.getElementById(`booking-card-${focusedBookingId}`);
+      el?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [focusedBookingId, bookings.length]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -176,8 +188,16 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
         <div className="space-y-3.5">
           {filtered.map((b) => {
             const busy = busyId === b.id;
+            const alertFailed = b.alertStatus === 'failed' || b.alertStatus === 'partial_failed';
+            const isFocused = focusedBookingId === b.id;
             return (
-              <article key={b.id} className="card-surface p-5 space-y-3.5">
+              <article
+                id={`booking-card-${b.id}`}
+                key={b.id}
+                className={`card-surface p-5 space-y-3.5 ${
+                  isFocused ? 'border-2 border-[var(--accent)] ring-2 ring-[var(--accent)]/20' : ''
+                }`}
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -198,6 +218,11 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       {b.isWalkIn && (
                         <span className="bg-elevated text-ink-muted px-2 py-0.5 rounded-lg text-[11px] font-semibold">
                           {lang === 'mr' ? 'वॉक-इन' : 'Walk-In'}
+                        </span>
+                      )}
+                      {alertFailed && (
+                        <span className="status-danger px-2 py-0.5 rounded-lg text-[11px] font-semibold">
+                          {lang === 'mr' ? 'अलर्ट अयशस्वी' : 'Alert Failed'}
                         </span>
                       )}
                     </div>
@@ -225,6 +250,11 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                     {b.rejectionReason && (
                       <p className="text-xs text-[var(--status-danger)]">
                         {lang === 'mr' ? 'नाकारण्याचे कारण' : 'Rejection reason'}: {b.rejectionReason}
+                      </p>
+                    )}
+                    {alertFailed && (
+                      <p className="text-xs text-[var(--status-danger)]">
+                        {lang === 'mr' ? 'WhatsApp/SMS अलर्ट त्रुटी' : 'Alert error'}: {b.alertError || 'Delivery failed'}
                       </p>
                     )}
                   </div>
@@ -278,6 +308,31 @@ export const AdminAppointmentsTab: React.FC<Props> = ({
                       className="btn-secondary px-4 py-2 text-xs min-h-[38px]"
                     >
                       {t.admin.reschedule}
+                    </button>
+                  )}
+
+                  {alertFailed && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          b.id,
+                          async () => {
+                            const res = await cloudApi.admin.retryBookingAlert(b.id);
+                            if (res.booking.alertStatus === 'failed' || res.booking.alertStatus === 'partial_failed') {
+                              throw new Error(res.booking.alertError || 'Retry failed');
+                            }
+                            return res;
+                          },
+                          lang === 'mr'
+                            ? `${b.reference} साठी मोबाईल अलर्ट पुन्हा पाठवला.`
+                            : `Retried mobile alert for ${b.reference}.`
+                        )
+                      }
+                      className="btn-secondary px-4 py-2 text-xs min-h-[38px] text-[var(--status-danger)] border-[var(--status-danger)]"
+                    >
+                      {lang === 'mr' ? 'अलर्ट पुन्हा पाठवा' : 'Retry Alert'}
                     </button>
                   )}
 

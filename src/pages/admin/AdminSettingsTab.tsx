@@ -78,6 +78,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
 }) => {
   const {lang, t} = useApp();
   const [brandName, setBrandName] = useState(settings.brandName);
+  const [logoUrl, setLogoUrl] = useState(settings.logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg');
   const [address, setAddress] = useState(settings.address);
   const [ownerName, setOwnerName] = useState(settings.ownerName);
   const [mobile, setMobile] = useState(settings.mobile);
@@ -91,10 +92,12 @@ export const AdminSettingsTab: React.FC<Props> = ({
   const [lunchLabel, setLunchLabel] = useState(settings.lunchBreak?.label || 'Lunch & Rest Time');
   const [interval, setInterval] = useState(String(settings.slotIntervalMinutes));
   const [noticeHours, setNoticeHours] = useState(String(settings.cancellationNoticeHours));
+  const [maxAdvanceDays, setMaxAdvanceDays] = useState(String(settings.maxAdvanceDays ?? 30));
   const [upiId, setUpiId] = useState(settings.upiId);
   const [upiQrPreview, setUpiQrPreview] = useState('');
   const [notifySms, setNotifySms] = useState(settings.notifyAdminSms ?? true);
   const [notifyWhatsapp, setNotifyWhatsapp] = useState(settings.notifyAdminWhatsapp ?? true);
+  const [autoAccept, setAutoAccept] = useState(settings.autoAcceptBookings ?? false);
 
   const [holDate, setHolDate] = useState('');
   const [holReason, setHolReason] = useState('');
@@ -109,6 +112,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
 
   useEffect(() => {
     setBrandName(settings.brandName);
+    setLogoUrl(settings.logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg');
     setAddress(settings.address);
     setOwnerName(settings.ownerName);
     setMobile(settings.mobile);
@@ -122,9 +126,11 @@ export const AdminSettingsTab: React.FC<Props> = ({
     setLunchLabel(settings.lunchBreak?.label || 'Lunch & Rest Time');
     setInterval(String(settings.slotIntervalMinutes));
     setNoticeHours(String(settings.cancellationNoticeHours));
+    setMaxAdvanceDays(String(settings.maxAdvanceDays ?? 30));
     setUpiId(settings.upiId);
     setNotifySms(settings.notifyAdminSms ?? true);
     setNotifyWhatsapp(settings.notifyAdminWhatsapp ?? true);
+    setAutoAccept(settings.autoAcceptBookings ?? false);
   }, [settings]);
 
   useEffect(() => {
@@ -136,12 +142,35 @@ export const AdminSettingsTab: React.FC<Props> = ({
       upiId,
       payeeName: settings.brandName,
       amount: 150,
-      note: 'Atul Salon Sample Preview',
+      note: `${(brandName || settings.brandName || 'Salon').trim()} Sample Preview`,
     });
     generateUpiQrDataUrl(uri)
       .then(setUpiQrPreview)
       .catch(() => setUpiQrPreview(''));
-  }, [upiId, settings.brandName]);
+  }, [upiId, brandName, settings.brandName]);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast(lang === 'mr' ? 'कृपया वैध इमेज फाइल निवडा.' : 'Please select a valid image file.', 'error');
+      return;
+    }
+    if (file.size > 350 * 1024) {
+      toast(
+        lang === 'mr' ? 'लोगो इमेज ३५० KB पेक्षा लहान असावी.' : 'Logo image must be under 350 KB.',
+        'error'
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setLogoUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,6 +178,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
     try {
       await cloudApi.admin.updateSettings({
         brandName: brandName.trim() || settings.brandName,
+        logoUrl: logoUrl.trim() || '/assets/aistudio/barber_8d27f3a7.jpeg',
         address,
         ownerName,
         mobile: mobile.replace(/\D/g, ''),
@@ -162,9 +192,11 @@ export const AdminSettingsTab: React.FC<Props> = ({
         },
         slotIntervalMinutes: Number(interval),
         cancellationNoticeHours: Number(noticeHours),
+        maxAdvanceDays: Number(maxAdvanceDays),
         upiId: upiId.trim(),
         notifyAdminSms: notifySms,
         notifyAdminWhatsapp: notifyWhatsapp,
+        autoAcceptBookings: autoAccept,
       });
       toast(
         upiId.trim()
@@ -198,14 +230,14 @@ export const AdminSettingsTab: React.FC<Props> = ({
       if (first?.deliveryStatus === 'sent') {
         toast(
           lang === 'mr'
-            ? `${formatAlertChannel(first.channel, lang)} द्वारे ${settings.mobile} वर चाचणी अलर्ट पाठवला.`
-            : `Test alert sent to ${settings.mobile} via ${formatAlertChannel(first.channel, lang)}.`
+            ? `${formatAlertChannel(first.channel, lang)} द्वारे +91 ${settings.mobile} वर आणि मोबाईल पॉप-अपवर चाचणी अलर्ट पाठवला.`
+            : `Test pop-up triggered and sent to +91 ${settings.mobile} via ${formatAlertChannel(first.channel, lang)}.`
         );
       } else if (first?.deliveryStatus === 'queued_no_provider') {
         toast(
           lang === 'mr'
-            ? 'चाचणी अलर्ट नोंदवला गेला. थेट फोनवर पाठवण्यासाठी Secrets मध्ये SMS किंवा WhatsApp की जोडा.'
-            : 'Test alert logged. Add SMS or WhatsApp provider keys in Secrets to send directly to your phone.',
+            ? `चाचणी पॉप-अप सुरू झाला व अलर्ट +91 ${settings.mobile} साठी नोंदवला गेला. थेट SMS/WhatsApp साठी Secrets मध्ये की जोडा.`
+            : `Live pop-up triggered and alert logged for +91 ${settings.mobile}. Add SMS or WhatsApp provider keys in Secrets for carrier delivery.`,
           'info'
         );
       } else {
@@ -283,9 +315,9 @@ export const AdminSettingsTab: React.FC<Props> = ({
 
   const providerList = [
     {label: 'Fast2SMS (SMS)', ready: alertProviders.fast2smsConfigured},
-    {label: 'Twilio SMS', ready: alertProviders.twilioSmsConfigured},
-    {label: 'Twilio WhatsApp', ready: alertProviders.twilioWhatsappConfigured},
     {label: 'Meta WhatsApp Cloud', ready: alertProviders.metaWhatsappConfigured},
+    {label: 'Meta Webhook (HMAC)', ready: Boolean(alertProviders.whatsappWebhookReady)},
+    {label: 'Twilio SMS / WA', ready: alertProviders.twilioSmsConfigured || alertProviders.twilioWhatsappConfigured},
   ];
 
   return (
@@ -318,7 +350,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="md:col-span-2 space-y-1.5">
+          <div className="space-y-1.5">
             <label className="text-xs font-semibold text-ink block">
               {lang === 'mr' ? 'सलून ब्रँड नाव (व्हाईट-लेबल)' : 'Salon Brand Name (white-label)'}
             </label>
@@ -328,6 +360,31 @@ export const AdminSettingsTab: React.FC<Props> = ({
               onChange={(e) => setBrandName(e.target.value)}
               className="input-token w-full px-3.5 py-2.5 text-sm min-h-[42px]"
             />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-ink block">
+              {lang === 'mr' ? 'सलून लोगो URL किंवा अपलोड' : 'Salon Logo URL or Upload'}
+            </label>
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-lg bg-white border border-token p-0.5 shrink-0 overflow-hidden flex items-center justify-center">
+                <img
+                  src={logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg'}
+                  alt="Salon logo preview"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <input
+                type="text"
+                value={logoUrl}
+                onChange={(e) => setLogoUrl(e.target.value)}
+                placeholder="https://... or /assets/..."
+                className="input-token flex-1 px-3 py-2 text-xs min-h-[42px]"
+              />
+              <label className="btn-secondary px-3 py-2 text-xs min-h-[42px] inline-flex items-center cursor-pointer whitespace-nowrap">
+                <span>{lang === 'mr' ? 'अपलोड' : 'Upload'}</span>
+                <input type="file" accept="image/*" onChange={handleLogoUpload} className="sr-only" />
+              </label>
+            </div>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-ink block">
@@ -402,34 +459,49 @@ export const AdminSettingsTab: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">
-              {lang === 'mr' ? 'स्लॉट अंतराल' : 'Slot interval'}
-            </label>
-            <select
-              value={interval}
-              onChange={(e) => setInterval(e.target.value)}
-              className="input-token w-full px-3 py-2.5 text-sm min-h-[42px]"
-            >
-              <option value="10">{lang === 'mr' ? 'दर १० मिनिटांनी' : 'Every 10 minutes'}</option>
-              <option value="15">{lang === 'mr' ? 'दर १५ मिनिटांनी' : 'Every 15 minutes'}</option>
-              <option value="20">{lang === 'mr' ? 'दर २० मिनिटांनी' : 'Every 20 minutes'}</option>
-              <option value="30">{lang === 'mr' ? 'दर ३० मिनिटांनी' : 'Every 30 minutes'}</option>
-              <option value="45">{lang === 'mr' ? 'दर ४५ मिनिटांनी' : 'Every 45 minutes'}</option>
-            </select>
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-ink block">
-              {lang === 'mr' ? 'रद्द करण्याची पूर्वसूचना (तास)' : 'Cancellation notice (hours)'}
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={48}
-              value={noticeHours}
-              onChange={(e) => setNoticeHours(e.target.value)}
-              className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]"
-            />
+          <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'स्लॉट अंतराल' : 'Slot interval'}
+              </label>
+              <select
+                value={interval}
+                onChange={(e) => setInterval(e.target.value)}
+                className="input-token w-full px-3 py-2.5 text-sm min-h-[42px]"
+              >
+                <option value="10">{lang === 'mr' ? 'दर १० मिनिटांनी' : 'Every 10 minutes'}</option>
+                <option value="15">{lang === 'mr' ? 'दर १५ मिनिटांनी' : 'Every 15 minutes'}</option>
+                <option value="20">{lang === 'mr' ? 'दर २० मिनिटांनी' : 'Every 20 minutes'}</option>
+                <option value="30">{lang === 'mr' ? 'दर ३० मिनिटांनी' : 'Every 30 minutes'}</option>
+                <option value="45">{lang === 'mr' ? 'दर ४५ मिनिटांनी' : 'Every 45 minutes'}</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'रद्द करण्याची पूर्वसूचना (तास)' : 'Cancellation notice (hours)'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={72}
+                value={noticeHours}
+                onChange={(e) => setNoticeHours(e.target.value)}
+                className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-ink block">
+                {lang === 'mr' ? 'अगाऊ बुकिंग मर्यादा (दिवस)' : 'Max advance booking (days)'}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={maxAdvanceDays}
+                onChange={(e) => setMaxAdvanceDays(e.target.value)}
+                className="input-token w-full px-3 py-2.5 text-sm font-mono-num min-h-[42px]"
+              />
+            </div>
           </div>
 
           {/* Daily Lunch & Rest Time Window */}
@@ -511,8 +583,8 @@ export const AdminSettingsTab: React.FC<Props> = ({
               onChange={(e) => setUpiId(e.target.value)}
               placeholder={
                 lang === 'mr'
-                  ? 'UPI बंद ठेवण्यासाठी रिकामे सोडा (उदा. atultathe@okaxis)'
-                  : 'Leave blank to keep UPI off (e.g. atultathe@okaxis)'
+                  ? 'UPI बंद ठेवण्यासाठी रिकामे सोडा (उदा. salon@okaxis)'
+                  : 'Leave blank to keep UPI off (e.g. salon@okaxis)'
               }
               className="input-token w-full px-3.5 py-2.5 text-sm font-mono-num min-h-[44px]"
             />
@@ -562,11 +634,12 @@ export const AdminSettingsTab: React.FC<Props> = ({
           <p className="text-xs text-ink-muted leading-relaxed">
             {lang === 'mr' ? (
               <>
-                प्रत्येक नवीन बुकिंग विनंतीनंतर <span className="font-mono-num font-semibold text-ink">{mobile || settings.mobile}</span> वर अलर्ट पाठवला जातो.
+                प्रत्येक नवीन बुकिंग विनंतीनंतर <span className="font-mono-num font-semibold text-ink">+91 {mobile || settings.mobile}</span> वर झटपट पॉप-अप संदेश कार्ड (१-टॅप स्वीकारा बटणासह) आणि मोबाईल अलर्ट पाठवला जातो.
               </>
             ) : (
               <>
-                Every new booking request triggers an alert to <span className="font-mono-num font-semibold text-ink">{mobile || settings.mobile}</span>.
+                Every new booking request pushes a live Pop-Up Message card (with 1-tap Accept) and triggers mobile alerts wired to{' '}
+                <span className="font-mono-num font-semibold text-ink">+91 {mobile || settings.mobile}</span>.
               </>
             )}
           </p>
@@ -574,7 +647,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
             <label className="flex items-center justify-between gap-3 rounded-xl border border-token bg-elevated/60 px-4 py-3 cursor-pointer">
               <div>
                 <div className="text-xs font-semibold text-ink">
-                  {lang === 'mr' ? 'SMS अलर्ट' : 'SMS alerts'}
+                  {lang === 'mr' ? 'SMS अलर्ट (१-टॅप स्वीकृती लिंकसह)' : 'SMS alerts (with 1-tap quick link)'}
                 </div>
                 <div className="text-[11px] text-ink-muted">
                   {lang === 'mr' ? 'Fast2SMS किंवा Twilio SMS द्वारे' : 'Via Fast2SMS or Twilio SMS'}
@@ -590,7 +663,7 @@ export const AdminSettingsTab: React.FC<Props> = ({
             <label className="flex items-center justify-between gap-3 rounded-xl border border-token bg-elevated/60 px-4 py-3 cursor-pointer">
               <div>
                 <div className="text-xs font-semibold text-ink">
-                  {lang === 'mr' ? 'WhatsApp अलर्ट' : 'WhatsApp alerts'}
+                  {lang === 'mr' ? 'WhatsApp अलर्ट (१-टॅप स्वीकृती लिंकसह)' : 'WhatsApp alerts (with 1-tap quick link)'}
                 </div>
                 <div className="text-[11px] text-ink-muted">
                   {lang === 'mr' ? 'Meta Cloud किंवा Twilio WhatsApp द्वारे' : 'Via Meta Cloud or Twilio WhatsApp'}
@@ -604,6 +677,26 @@ export const AdminSettingsTab: React.FC<Props> = ({
               />
             </label>
           </div>
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-token bg-elevated/60 px-4 py-3 cursor-pointer">
+            <div>
+              <div className="text-xs font-semibold text-ink">
+                {lang === 'mr'
+                  ? 'नवीन बुकिंग स्वयं-स्वीकृत करा (Auto-Accept)'
+                  : 'Auto-accept new bookings immediately'}
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                {lang === 'mr'
+                  ? 'बंद ठेवल्यास प्रत्येक नवीन बुकिंग “Pending” राहते आणि तुम्ही पॉप-अप संदेशातून १-टॅपमध्ये स्वीकारू किंवा नाकारू शकता.'
+                  : 'Keep OFF to review requests in the live mobile Pop-Up Message system and accept with one tap.'}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoAccept}
+              onChange={(e) => setAutoAccept(e.target.checked)}
+              className="w-4 h-4 accent-[var(--accent)] shrink-0"
+            />
+          </label>
         </div>
 
         <div className="flex justify-end">
@@ -651,8 +744,8 @@ export const AdminSettingsTab: React.FC<Props> = ({
                   ? 'पाठवत आहे…'
                   : 'Sending…'
                 : lang === 'mr'
-                  ? 'चाचणी अलर्ट पाठवा'
-                  : 'Send Test Alert'}
+                  ? 'चाचणी पॉप-अप आणि अलर्ट पाठवा'
+                  : 'Test Pop-Up & Mobile Alert'}
             </span>
           </button>
         </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import {Clock, MapPin, MessageCircle, Phone, UserCheck} from 'lucide-react';
+import {SalonGoogleMap} from '../components/SalonGoogleMap';
 import {useApp} from '../context/AppContext';
 import {
   formatMinutesLabel,
@@ -17,7 +18,7 @@ import {
 } from '../lib/time';
 
 export const ContactPage: React.FC<{navigate: (to: string) => void}> = ({navigate}) => {
-  const {settings, holidays, lang, t} = useApp();
+  const {settings, holidays, lang, resolvedDark, t} = useApp();
   if (!settings) return null;
 
   const brand = trBrand(settings.brandName, lang);
@@ -75,7 +76,7 @@ export const ContactPage: React.FC<{navigate: (to: string) => void}> = ({navigat
             </a>
             <a
               href={`https://wa.me/91${settings.mobile}?text=${encodeURIComponent(
-                'Hi Atul Salon, I would like to ask about available slots.'
+                `Hi ${settings.brandName}, I would like to ask about available slots.`
               )}`}
               target="_blank"
               rel="noopener noreferrer"
@@ -169,6 +170,15 @@ export const ContactPage: React.FC<{navigate: (to: string) => void}> = ({navigat
           </button>
         </div>
       </div>
+
+      <SalonGoogleMap
+        brandName={settings.brandName}
+        displayBrand={brand}
+        address={settings.address}
+        displayAddress={address}
+        lang={lang}
+        resolvedDark={resolvedDark}
+      />
     </div>
   );
 };

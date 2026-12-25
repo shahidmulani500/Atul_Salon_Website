@@ -84,7 +84,7 @@ export const AppShell: React.FC<NavProps & {children: React.ReactNode}> = ({
           >
             <span className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white border border-token p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-xs transition-transform duration-200 group-hover:scale-105">
               <img
-                src="/assets/aistudio/barber_8d27f3a7.jpeg"
+                src={settings?.logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg'}
                 alt={`${brandName} logo`}
                 className="w-full h-full object-contain"
               />

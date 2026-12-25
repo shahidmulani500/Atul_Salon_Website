@@ -26,14 +26,11 @@ export interface AuthRequest extends Request {
   adminPrincipal?: AdminPrincipal;
 }
 
-const DEFAULT_ADMIN_EMAILS = ['shahidmulani500@gmail.com', 'atul@atulsalon.in'];
-
 function isInitialAdminEmail(email: string): boolean {
   const envAdmin = (process.env['ADMIN_EMAIL'] || '').trim().toLowerCase();
   const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  if (envAdmin && normalized === envAdmin) return true;
-  return DEFAULT_ADMIN_EMAILS.includes(normalized);
+  if (!normalized || !envAdmin) return false;
+  return normalized === envAdmin;
 }
 
 function firstNameFrom(name: string): string {
@@ -238,32 +235,9 @@ export async function requireAdminAuth(
     }
   }
 
-  if (token.startsWith(USER_TOKEN_PREFIX)) {
-    res.status(403).json({error: 'Admin username and password required.'});
-    return;
-  }
-
-  // Fallback: Firebase ID token with admin role
-  try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const dbUser = await syncFirebaseUser(decoded);
-    req.firebaseUser = decoded;
-    req.dbUser = dbUser;
-    if (dbUser.role !== 'admin') {
-      res.status(403).json({error: 'Admin access required.'});
-      return;
-    }
-    req.adminPrincipal = {
-      username: dbUser.email,
-      displayName: dbUser.name,
-      source: 'firebase',
-      adminAccountId: null,
-    };
-    next();
-  } catch (error) {
-    console.error('Admin Firebase token verification failed:', error);
-    res.status(401).json({error: 'Admin session expired or invalid. Please sign in again.'});
-  }
+  // Strictly require an explicit Admin Panel session token (`adm_...`).
+  // Customer tokens (`usr_...`) and Firebase ID tokens cannot bypass Admin Panel login.
+  res.status(403).json({error: 'Admin panel login required.'});
 }
 
 export async function requireAdminOrCustomerAuth(
@@ -316,14 +290,6 @@ export async function requireAdminOrCustomerAuth(
     const dbUser = await syncFirebaseUser(decoded);
     req.firebaseUser = decoded;
     req.dbUser = dbUser;
-    if (dbUser.role === 'admin') {
-      req.adminPrincipal = {
-        username: dbUser.email,
-        displayName: dbUser.name,
-        source: 'firebase',
-        adminAccountId: null,
-      };
-    }
     next();
   } catch (error) {
     console.error('Customer/Admin token verification failed:', error);

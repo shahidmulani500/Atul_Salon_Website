@@ -25,6 +25,11 @@ export const AuthPages: React.FC<{
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
 
+  const resetToken =
+    typeof window !== 'undefined' && mode === 'forgot'
+      ? new URLSearchParams(window.location.search).get('resetToken') || ''
+      : '';
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [resetSent, setResetSent] = useState(false);
@@ -114,6 +119,31 @@ export const AuthPages: React.FC<{
       toast('Password recovery request received.', 'info');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process reset request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompletePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await cloudApi.auth.resetPassword({token: resetToken, newPassword: password});
+      toast(res.message || 'Password updated. Please sign in.');
+      setPassword('');
+      setConfirmPassword('');
+      navigate('/login', {replace: true});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
     } finally {
       setSubmitting(false);
     }
@@ -383,15 +413,70 @@ export const AuthPages: React.FC<{
         {/* FORGOT PASSWORD FORM */}
         {mode === 'forgot' && (
           <div className="space-y-4">
-            {resetSent ? (
+            {resetToken ? (
+              <form onSubmit={handleCompletePasswordReset} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="reset-new-pwd" className="block text-xs font-semibold text-ink">
+                    {t.auth.password}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="reset-new-pwd"
+                      type={showPwd ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={t.auth.newPasswordPh}
+                      className="input-token w-full pl-3.5 pr-11 py-2.5 text-sm min-h-[44px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd((v) => !v)}
+                      aria-label={showPwd ? t.common.hide : t.common.show}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted hover:text-ink"
+                    >
+                      {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="reset-confirm-pwd" className="block text-xs font-semibold text-ink">
+                    {t.auth.confirmPassword}
+                  </label>
+                  <input
+                    id="reset-confirm-pwd"
+                    type={showPwd ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder={t.auth.confirmPasswordPh}
+                    className="input-token w-full px-3.5 py-2.5 text-sm min-h-[44px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-primary w-full py-3 text-sm min-h-[46px]"
+                >
+                  {submitting ? t.auth.submitting : lang === 'mr' ? 'नवीन पासवर्ड जतन करा' : 'Update Password'}
+                </button>
+              </form>
+            ) : resetSent ? (
               <div className="rounded-xl bg-elevated border border-token p-4 space-y-2 text-center">
                 <CheckCircle2 className="w-7 h-7 text-[var(--status-success)] mx-auto" />
                 <div className="text-sm font-bold text-ink">{t.auth.checkInbox}</div>
                 <p className="text-xs text-ink-muted leading-relaxed">
                   {fmt(t.auth.checkInboxBody, {email, owner: ownerName})}
-                  <a href={`tel:+91${settings?.mobile || '9028502770'}`} className="font-mono-num text-accent hover:underline">
-                    {settings?.mobile || '9028502770'}
-                  </a>.
+                  {settings?.mobile ? (
+                    <a href={`tel:+91${settings.mobile}`} className="font-mono-num text-accent hover:underline">
+                      {settings.mobile}
+                    </a>
+                  ) : null}
+                  .
                 </p>
               </div>
             ) : (

@@ -3,19 +3,21 @@ import express, {type Request, type Response} from 'express';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import crypto from 'crypto';
-import {and, asc, desc, eq, inArray, ne, sql} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, lt, ne, sql} from 'drizzle-orm';
 import {db} from './src/db/index.ts';
 import {
   adminAccounts,
   adminMobileAlerts,
   adminSessions,
   blockedTimes,
+  bookingActionTokens,
   bookings,
   customerSessions,
   galleryItems,
   holidays,
   notifications,
   offers,
+  passwordResetTokens,
   salonSettings,
   services,
   users,
@@ -24,6 +26,9 @@ import {ensureSeeded} from './src/db/seedDb.ts';
 import {
   dispatchAdminMobileAlert,
   getMobileAlertProviderStatus,
+  normalizeIndianMobile,
+  resolveAdminMobile,
+  sendWhatsAppAdminConfirmation,
 } from './src/lib/adminNotify.ts';
 import {
   ADMIN_SESSION_TTL_MS,
@@ -53,6 +58,8 @@ import {
   formatTimeRangeHHMM,
   getLunchBreakInfo,
   getNowIST,
+  isValidCalendarDate,
+  isWithinAdvanceWindow,
   parseTimeHHMM,
   rangesOverlap,
 } from './src/lib/time.ts';
@@ -79,7 +86,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true);
+app.set('trust proxy', Number(process.env['TRUST_PROXY_HOPS'] || 1));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -87,10 +94,26 @@ app.use((_req, res, next) => {
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   next();
 });
-app.use(express.json({limit: '4mb'}));
+app.use(
+  express.json({
+    limit: '4mb',
+    verify: (req, _res, buf) => {
+      (req as Request & {rawBody?: Buffer}).rawBody = buf;
+    },
+  })
+);
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function isSafeLogoUrl(raw: string): boolean {
+  const val = raw.trim();
+  if (!val || val.length > 700_000) return false;
+  if (val.startsWith('/') && !val.startsWith('//')) return true;
+  if (/^https:\/\/[^\s]+$/i.test(val)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(val)) return true;
+  return false;
 }
 
 function mapSettings(row: typeof salonSettings.$inferSelect): SalonSettings {
@@ -113,9 +136,66 @@ function mapSettings(row: typeof salonSettings.$inferSelect): SalonSettings {
     cancellationNoticeHours: row.cancellationNoticeHours,
     upiId: row.upiId,
     upiPayeeName: row.upiPayeeName,
+    logoUrl: row.logoUrl,
+    maxAdvanceDays: row.maxAdvanceDays,
     notifyAdminSms: row.notifyAdminSms,
     notifyAdminWhatsapp: row.notifyAdminWhatsapp,
+    autoAcceptBookings: row.autoAcceptBookings,
   };
+}
+
+// Live authenticated Admin SSE listeners & privacy-safe public slot-board SSE listeners
+const adminEventClients = new Set<Response>();
+const publicRealtimeClients = new Set<Response>();
+
+function broadcastAdminEvent(eventName: string, payload: unknown): void {
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of adminEventClients) {
+    try {
+      client.write(frame);
+    } catch {
+      adminEventClients.delete(client);
+    }
+  }
+}
+
+/**
+ * Emits only non-PII slot availability changes (date, bookingId, status) so
+ * public slot views, user booking screens, and admin tabs refresh instantaneously.
+ */
+function broadcastSlotChange(payload: {date: string; bookingId: string; status: string}): void {
+  const frame = `event: slot:changed\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of publicRealtimeClients) {
+    try {
+      client.write(frame);
+    } catch {
+      publicRealtimeClients.delete(client);
+    }
+  }
+}
+
+function isSlotConflictError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as {code?: string; cause?: {code?: string}};
+  const code = e.code || e.cause?.code;
+  return code === '23P01' || code === '23505';
+}
+
+function resolveAppOrigin(req: Request): string {
+  const envUrl = (process.env['APP_URL'] || '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^/\s]+/i.test(envUrl)) {
+    return envUrl;
+  }
+  const forwardedHost = String(req.get('x-forwarded-host') || req.get('host') || '')
+    .split(',')[0]
+    .trim();
+  const safeHost = /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost) ? forwardedHost : '';
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim() === 'http'
+    ? 'http'
+    : 'https';
+  return safeHost ? `${proto}://${safeHost}` : '';
 }
 
 function mapUser(u: DbUser): PublicUserSummary {
@@ -164,6 +244,10 @@ function mapBooking(b: typeof bookings.$inferSelect): BookingRecord {
     paymentStatus: b.paymentStatus as PaymentStatus,
     utrNumber: b.utrNumber ?? undefined,
     upiPaidAt: b.upiPaidAt ?? undefined,
+    alertStatus: (b.alertStatus as BookingRecord['alertStatus']) || 'pending',
+    alertError: b.alertError ?? undefined,
+    alertAttempts: b.alertAttempts ?? 0,
+    lastAlertAt: b.lastAlertAt ? b.lastAlertAt.toISOString() : undefined,
     createdAt: b.createdAt.toISOString(),
     updatedAt: b.updatedAt.toISOString(),
   };
@@ -176,8 +260,10 @@ async function getSettingsRow(): Promise<typeof salonSettings.$inferSelect> {
   return rows[0];
 }
 
-async function nextReference(): Promise<string> {
-  const existing = await db.select({ref: bookings.reference}).from(bookings);
+async function nextReference(
+  txOrDb: Pick<typeof db, 'select'> = db
+): Promise<string> {
+  const existing = await txOrDb.select({ref: bookings.reference}).from(bookings);
   const nums = existing
     .map((r) => {
       const m = r.ref.match(/(\d+)$/);
@@ -186,6 +272,18 @@ async function nextReference(): Promise<string> {
     .filter((n) => !Number.isNaN(n));
   const max = nums.length ? Math.max(...nums) : 100;
   return `AS-${max + 1}`;
+}
+
+async function cleanupExpiredRecords(): Promise<void> {
+  const now = new Date();
+  await Promise.all([
+    db.delete(adminSessions).where(lt(adminSessions.expiresAt, now)),
+    db.delete(customerSessions).where(lt(customerSessions.expiresAt, now)),
+    db.delete(bookingActionTokens).where(lt(bookingActionTokens.expiresAt, now)),
+    db.delete(passwordResetTokens).where(lt(passwordResetTokens.expiresAt, now)),
+  ]).catch((err) => {
+    console.warn('Expired session/token cleanup skipped:', err);
+  });
 }
 
 async function createNotificationForUser(
@@ -207,21 +305,44 @@ async function createNotificationForUser(
   });
 }
 
-async function notifyAdminsInApp(item: {
-  title: string;
-  message: string;
-  type: 'booking' | 'payment' | 'offer' | 'system';
-  relatedBookingId?: string;
-}) {
-  const admins = await db.select({id: users.id}).from(users).where(eq(users.role, 'admin'));
-  for (const a of admins) {
-    await createNotificationForUser(a.id, item);
-  }
-}
-
 // Health check (no eager DB query)
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({status: 'ok'});
+});
+
+// Dynamic white-label PWA manifest sourced from salon_settings
+app.get('/manifest.webmanifest', async (_req: Request, res: Response) => {
+  try {
+    const row = await getSettingsRow();
+    const icons: Array<{src: string; sizes: string; type: string; purpose: string}> = [
+      {src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any'},
+      {src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any'},
+      {src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable'},
+    ];
+    if (row.logoUrl && (row.logoUrl.startsWith('/') || row.logoUrl.startsWith('https://'))) {
+      icons.unshift({
+        src: row.logoUrl,
+        sizes: '512x512',
+        type: row.logoUrl.endsWith('.png') ? 'image/png' : 'image/jpeg',
+        purpose: 'any',
+      });
+    }
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.json({
+      id: '/',
+      name: `${row.brandName} — Online Appointment Booking`,
+      short_name: row.brandName.slice(0, 24),
+      description: `Book appointments online at ${row.brandName}.`,
+      theme_color: '#B87D24',
+      background_color: '#FAF8F5',
+      display: 'standalone',
+      start_url: '/',
+      scope: '/',
+      icons,
+    });
+  } catch {
+    res.status(404).end();
+  }
 });
 
 // --------------------------------------------------------------------------
@@ -230,12 +351,24 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.post('/api/auth/signup', async (req: Request, res: Response) => {
   try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `signup:${clientIp}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many signup attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
     const name = String(req.body?.name || '').trim().slice(0, 80);
     const mobile = String(req.body?.mobile || '').replace(/\D/g, '');
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
 
     if (name.length < 2) {
+      recordLoginFailure(rateKey);
       res.status(400).json({error: 'Full name must be at least 2 characters.'});
       return;
     }
@@ -372,17 +505,130 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    res.status(400).json({error: 'Enter a valid email address.'});
-    return;
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const rateKey = `forgot:${clientIp}:${email || 'blank'}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many requests. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+    recordLoginFailure(rateKey);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({error: 'Enter a valid email address.'});
+      return;
+    }
+
+    const [acct] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const resendKey = (process.env['RESEND_API_KEY'] || '').trim();
+    const resendFrom = (process.env['RESEND_FROM'] || '').trim();
+    if (acct && acct.uid.startsWith('local:') && resendKey && resendFrom) {
+      const rawToken = `rst_${crypto.randomBytes(24).toString('hex')}`;
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+      await db.insert(passwordResetTokens).values({
+        tokenHash: hashSessionToken(rawToken),
+        userId: acct.id,
+        expiresAt,
+      });
+      const origin = resolveAppOrigin(req);
+      const resetLink = origin
+        ? `${origin}/forgot-password?resetToken=${encodeURIComponent(rawToken)}`
+        : `/forgot-password?resetToken=${encodeURIComponent(rawToken)}`;
+      const settingsRow = await getSettingsRow();
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: resendFrom,
+          to: [acct.email],
+          subject: `${settingsRow.brandName} — Password Reset`,
+          text: `Hi ${acct.firstName},\n\nUse this link within 30 minutes to reset your password:\n${resetLink}\n\nIf you didn't request this, ignore this email.`,
+        }),
+      }).catch((err) => console.error('Resend password reset email failed:', err));
+    }
+
+    // Never reveal whether an account exists or return reset tokens in the HTTP response.
+    res.json({
+      ok: true,
+      message:
+        'If an account exists for this email, follow the reset email link or contact the salon owner for account assistance.',
+    });
+  } catch (err) {
+    console.error('Forgot password failed:', err);
+    res.status(500).json({error: 'Unable to process reset request.'});
   }
-  // Never reveal whether an account exists or return reset tokens in the HTTP response.
-  res.json({
-    ok: true,
-    message:
-      'If an account exists for this email, follow the reset email link (for Google accounts) or contact the salon owner for account assistance.',
-  });
+});
+
+app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `reset:${clientIp}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many reset attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    const rawToken = String(req.body?.token || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    if (!rawToken.startsWith('rst_') || rawToken.length < 20) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'Invalid or missing password reset token.'});
+      return;
+    }
+    const pwdErr = validateCustomerPassword(newPassword);
+    if (pwdErr) {
+      res.status(400).json({error: pwdErr});
+      return;
+    }
+
+    const tokenHash = hashSessionToken(rawToken);
+    const now = new Date();
+    const newHash = hashAdminPassword(newPassword);
+
+    const outcome = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(passwordResetTokens)
+        .where(eq(passwordResetTokens.tokenHash, tokenHash))
+        .limit(1);
+      if (!row || row.usedAt || row.expiresAt.getTime() <= now.getTime()) {
+        return false;
+      }
+      const [claimed] = await tx
+        .update(passwordResetTokens)
+        .set({usedAt: now})
+        .where(and(eq(passwordResetTokens.tokenHash, tokenHash), sql`${passwordResetTokens.usedAt} IS NULL`))
+        .returning();
+      if (!claimed) return false;
+      await tx.update(users).set({passwordHash: newHash}).where(eq(users.id, claimed.userId));
+      await tx.delete(customerSessions).where(eq(customerSessions.userId, claimed.userId));
+      return true;
+    });
+
+    if (!outcome) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'This reset link is invalid or has expired.'});
+      return;
+    }
+
+    clearLoginFailures(rateKey);
+    res.json({ok: true, message: 'Your password has been updated. Please sign in.'});
+  } catch (err) {
+    console.error('Reset password failed:', err);
+    res.status(500).json({error: 'Unable to reset password.'});
+  }
 });
 
 // --------------------------------------------------------------------------
@@ -409,7 +655,18 @@ app.get('/api/admin-auth/status', async (_req: Request, res: Response) => {
 // One-time atomic first-run claim when ADMIN_PASSWORD env is unset and DB has no Admin account
 app.post('/api/admin-auth/setup', async (req: Request, res: Response) => {
   try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `admin-setup:${clientIp}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many setup attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
     if (getEnvAdminCredentials()) {
+      recordLoginFailure(rateKey);
       res.status(409).json({
         error: 'Admin credentials are already configured via environment secrets.',
       });
@@ -720,13 +977,13 @@ app.get('/api/public/bootstrap', async (_req: Request, res: Response) => {
   }
 });
 
-// Privacy-safe slot board: exposes first name & status ONLY (no mobile, email, payment, or UTR)
+// Privacy-safe slot board: exposes slot status & timing ONLY; masks customer identity/names for non-owners
 app.get('/api/slot-board', optionalAuth, async (req: AuthRequest, res: Response) => {
   try {
     await ensureSeeded();
     const date = String(req.query.date || getNowIST().date);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      res.status(400).json({error: 'Invalid date format (expected YYYY-MM-DD).'});
+    if (!isValidCalendarDate(date)) {
+      res.status(400).json({error: 'Invalid date format (expected valid YYYY-MM-DD).'});
       return;
     }
 
@@ -742,7 +999,6 @@ app.get('/api/slot-board', optionalAuth, async (req: AuthRequest, res: Response)
           status: bookings.status,
           date: bookings.date,
           serviceId: bookings.serviceId,
-          isWalkIn: bookings.isWalkIn,
         })
         .from(bookings)
         .where(
@@ -754,30 +1010,34 @@ app.get('/api/slot-board', optionalAuth, async (req: AuthRequest, res: Response)
       db.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
     ]);
 
-    const projected: BookingRecord[] = activeBkgs.map((b) => ({
-      id: b.id,
-      reference: '',
-      customerId: b.customerId !== null ? String(b.customerId) : null,
-      customerName: b.customerFirstName,
-      customerFirstName: b.customerFirstName,
-      customerMobile: '',
-      customerEmail: '',
-      isWalkIn: b.isWalkIn,
-      serviceId: b.serviceId,
-      serviceName: '',
-      date: b.date,
-      startMinutes: b.startMinutes,
-      endMinutes: b.endMinutes,
-      durationMinutes: b.durationMinutes,
-      basePrice: 0,
-      discountAmount: 0,
-      finalAmount: 0,
-      status: b.status as BookingStatus,
-      paymentMethod: 'cash',
-      paymentStatus: 'unpaid',
-      createdAt: '',
-      updatedAt: '',
-    }));
+    const viewerId = req.dbUser?.id ?? null;
+    const projected: BookingRecord[] = activeBkgs.map((b) => {
+      const isOwn = Boolean(viewerId !== null && b.customerId === viewerId);
+      return {
+        id: b.id,
+        reference: '',
+        customerId: isOwn && b.customerId !== null ? String(b.customerId) : null,
+        customerName: isOwn ? b.customerFirstName : '',
+        customerFirstName: isOwn ? b.customerFirstName : '',
+        customerMobile: '',
+        customerEmail: '',
+        isWalkIn: false,
+        serviceId: b.serviceId,
+        serviceName: '',
+        date: b.date,
+        startMinutes: b.startMinutes,
+        endMinutes: b.endMinutes,
+        durationMinutes: b.durationMinutes,
+        basePrice: 0,
+        discountAmount: 0,
+        finalAmount: 0,
+        status: b.status as BookingStatus,
+        paymentMethod: 'cash',
+        paymentStatus: 'unpaid',
+        createdAt: '',
+        updatedAt: '',
+      };
+    });
 
     res.json({bookings: projected, blockedTimes: blks});
   } catch (err) {
@@ -879,6 +1139,17 @@ app.patch('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
       res.status(400).json({error: 'Enter a valid email address.'});
       return;
     }
+    if (email && email !== current.email) {
+      const conflict = await db
+        .select({id: users.id})
+        .from(users)
+        .where(and(eq(users.email, email), ne(users.id, current.id)))
+        .limit(1);
+      if (conflict.length > 0) {
+        res.status(409).json({error: 'This email address is already in use by another account.'});
+        return;
+      }
+    }
 
     const firstName = extractFirstName(name);
     const [updated] = await db
@@ -902,8 +1173,14 @@ app.patch('/api/me', requireAuth, async (req: AuthRequest, res: Response) => {
 app.patch('/api/me/preferences', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const current = req.dbUser!;
-    const themePreference = req.body?.themePreference ?? current.themePreference;
-    const accentPreference = req.body?.accentPreference ?? current.accentPreference;
+    const allowedThemes = new Set(['light', 'dark', 'system']);
+    const allowedAccents = new Set(['gold', 'copper', 'emerald', 'slate', 'rose']);
+    const rawTheme = req.body?.themePreference;
+    const rawAccent = req.body?.accentPreference;
+    const themePreference =
+      typeof rawTheme === 'string' && allowedThemes.has(rawTheme) ? rawTheme : current.themePreference;
+    const accentPreference =
+      typeof rawAccent === 'string' && allowedAccents.has(rawAccent) ? rawAccent : current.accentPreference;
     const prefs = req.body?.notificationPrefs;
 
     const [updated] = await db
@@ -957,8 +1234,14 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
     const customerMobile = String(req.body?.customerMobile || user.mobile).replace(/\D/g, '');
     const customerEmail = String(req.body?.customerEmail || user.email).trim().toLowerCase();
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(startMinutes)) {
+    if (!isValidCalendarDate(date) || !Number.isInteger(startMinutes) || startMinutes < 0 || startMinutes >= 1440) {
       res.status(400).json({error: 'Please select a valid date and time slot.'});
+      return;
+    }
+    if (!isWithinAdvanceWindow(date, settingsRow.maxAdvanceDays)) {
+      res.status(400).json({
+        error: `Appointments can only be booked up to ${settingsRow.maxAdvanceDays} days in advance.`,
+      });
       return;
     }
 
@@ -979,96 +1262,107 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
       }
     }
 
-    // Validate slot availability atomically against DB state
-    const [existingBkgs, holRows, blkRows] = await Promise.all([
-      db.select().from(bookings).where(eq(bookings.date, date)),
-      db.select().from(holidays).where(eq(holidays.date, date)),
-      db.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
-    ]);
+    // Atomic PostgreSQL transaction + per-date advisory lock prevents any concurrent double booking
+    const txOutcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${date}))`);
 
-    const {holiday, lunchBreak, slots} = buildSlotsForDate({
-      date,
-      durationMinutes: service.durationMinutes,
-      settings: settingsObj,
-      bookings: existingBkgs.map(mapBooking),
-      holidays: holRows,
-      blockedTimes: blkRows,
-    });
-    if (holiday) {
-      res.status(409).json({error: `${settingsObj.brandName} is closed on this date (${holiday.reason}).`});
-      return;
-    }
-    if (
-      lunchBreak.enabled &&
-      rangesOverlap(
-        startMinutes,
-        startMinutes + service.durationMinutes,
-        lunchBreak.startMinutes,
-        lunchBreak.endMinutes
-      )
-    ) {
-      res.status(409).json({
-        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose a morning or evening slot.`,
-      });
-      return;
-    }
-    const match = slots.find((sl) => sl.startMinutes === startMinutes);
-    if (!match || match.state !== 'free') {
-      res.status(409).json({error: 'This slot is no longer available. Please choose another free slot.'});
-      return;
-    }
+      const [existingBkgs, holRows, blkRows] = await Promise.all([
+        tx.select().from(bookings).where(eq(bookings.date, date)),
+        tx.select().from(holidays).where(eq(holidays.date, date)),
+        tx.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
+      ]);
 
-    // Server-side offer calculation
-    let discountAmount = 0;
-    let appliedCode: string | null = null;
-    if (offerCode) {
-      const [offer] = await db.select().from(offers).where(eq(offers.code, offerCode)).limit(1);
-      const today = getNowIST().date;
-      if (
-        offer &&
-        offer.active &&
-        (!offer.validUntil || offer.validUntil >= today) &&
-        (offer.applicableServiceId === 'all' || offer.applicableServiceId === service.id)
-      ) {
-        discountAmount = Math.round((service.price * offer.discountPercent) / 100);
-        appliedCode = offer.code;
-      }
-    }
-
-    const finalAmount = Math.max(0, service.price - discountAmount);
-    const ref = await nextReference();
-    const id = uid('bkg');
-    const nowIso = new Date().toISOString();
-
-    const [created] = await db
-      .insert(bookings)
-      .values({
-        id,
-        reference: ref,
-        customerId: user.id,
-        customerName: customerName || user.name,
-        customerFirstName: extractFirstName(customerName || user.name),
-        customerMobile: customerMobile || user.mobile || '',
-        customerEmail: customerEmail || user.email,
-        isWalkIn: false,
-        serviceId: service.id,
-        serviceName: service.name,
+      const {holiday, lunchBreak, slots} = buildSlotsForDate({
         date,
-        startMinutes,
-        endMinutes: startMinutes + service.durationMinutes,
         durationMinutes: service.durationMinutes,
-        basePrice: service.price,
-        discountAmount,
-        finalAmount,
-        offerCode: appliedCode,
-        status: 'Pending',
-        notes: notes || null,
-        paymentMethod,
-        paymentStatus: paymentMethod === 'upi' ? 'verification_pending' : 'unpaid',
-        utrNumber: paymentMethod === 'upi' ? utrNumber : null,
-        upiPaidAt: paymentMethod === 'upi' ? nowIso : null,
-      })
-      .returning();
+        settings: settingsObj,
+        bookings: existingBkgs.map(mapBooking),
+        holidays: holRows,
+        blockedTimes: blkRows,
+      });
+      if (holiday) {
+        return {ok: false as const, error: `${settingsObj.brandName} is closed on this date (${holiday.reason}).`};
+      }
+      if (
+        lunchBreak.enabled &&
+        rangesOverlap(
+          startMinutes,
+          startMinutes + service.durationMinutes,
+          lunchBreak.startMinutes,
+          lunchBreak.endMinutes
+        )
+      ) {
+        return {
+          ok: false as const,
+          error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose a morning or evening slot.`,
+        };
+      }
+      const match = slots.find((sl) => sl.startMinutes === startMinutes);
+      if (!match || match.state !== 'free') {
+        return {ok: false as const, error: 'This slot is no longer available. Please choose another free slot.'};
+      }
+
+      // Server-side offer calculation
+      let discountAmount = 0;
+      let appliedCode: string | null = null;
+      if (offerCode) {
+        const [offer] = await tx.select().from(offers).where(eq(offers.code, offerCode)).limit(1);
+        const today = getNowIST().date;
+        if (
+          offer &&
+          offer.active &&
+          (!offer.validUntil || offer.validUntil >= today) &&
+          (offer.applicableServiceId === 'all' || offer.applicableServiceId === service.id)
+        ) {
+          discountAmount = Math.round((service.price * offer.discountPercent) / 100);
+          appliedCode = offer.code;
+        }
+      }
+
+      const finalAmount = Math.max(0, service.price - discountAmount);
+      const ref = await nextReference(tx);
+      const id = uid('bkg');
+      const nowIso = new Date().toISOString();
+      const initialStatus: BookingStatus = settingsRow.autoAcceptBookings ? 'Confirmed' : 'Pending';
+
+      const [row] = await tx
+        .insert(bookings)
+        .values({
+          id,
+          reference: ref,
+          customerId: user.id,
+          customerName: customerName || user.name,
+          customerFirstName: extractFirstName(customerName || user.name),
+          customerMobile: customerMobile || user.mobile || '',
+          customerEmail: customerEmail || user.email,
+          isWalkIn: false,
+          serviceId: service.id,
+          serviceName: service.name,
+          date,
+          startMinutes,
+          endMinutes: startMinutes + service.durationMinutes,
+          durationMinutes: service.durationMinutes,
+          basePrice: service.price,
+          discountAmount,
+          finalAmount,
+          offerCode: appliedCode,
+          status: initialStatus,
+          notes: notes || null,
+          paymentMethod,
+          paymentStatus: paymentMethod === 'upi' ? 'verification_pending' : 'unpaid',
+          utrNumber: paymentMethod === 'upi' ? utrNumber : null,
+          upiPaidAt: paymentMethod === 'upi' ? nowIso : null,
+        })
+        .returning();
+
+      return {ok: true as const, created: row, finalAmount, ref, id, initialStatus};
+    });
+
+    if (!txOutcome.ok) {
+      res.status(409).json({error: txOutcome.error});
+      return;
+    }
+    const {created, finalAmount, ref, id, initialStatus} = txOutcome;
 
     // Update saved mobile on user profile if missing
     if (!user.mobile && /^[6-9]\d{9}$/.test(customerMobile)) {
@@ -1079,45 +1373,76 @@ app.post('/api/bookings', requireAuth, async (req: AuthRequest, res: Response) =
       startMinutes + service.durationMinutes
     )}`;
 
+    const origin = resolveAppOrigin(req);
+    const adminBookingUrl = origin
+      ? `${origin}/admin?booking=${encodeURIComponent(id)}`
+      : `/admin?booking=${encodeURIComponent(id)}`;
+
     // In-app notifications
     await createNotificationForUser(user.id, {
-      title: 'Booking Request Submitted',
-      message: `Your ${service.name} request on ${date} at ${formatMinutesTo12h(startMinutes)} is Pending confirmation.`,
+      title: initialStatus === 'Confirmed' ? 'Booking Confirmed' : 'Booking Request Submitted',
+      message:
+        initialStatus === 'Confirmed'
+          ? `Your ${service.name} on ${date} at ${formatMinutesTo12h(startMinutes)} is Confirmed.`
+          : `Your ${service.name} request on ${date} at ${formatMinutesTo12h(startMinutes)} is Pending confirmation.`,
       type: 'booking',
       relatedBookingId: id,
     });
 
-    await notifyAdminsInApp({
-      title: `New Booking: ${created.customerFirstName}`,
-      message: `${service.name} on ${date} at ${formatMinutesTo12h(startMinutes)} · ${
-        paymentMethod === 'upi' ? `UPI (UTR ${utrNumber})` : 'Cash at salon'
-      }`,
-      type: 'booking',
-      relatedBookingId: id,
-    });
+    const targetAdminMobile = resolveAdminMobile(settingsRow.mobile);
 
-    // Fire Admin mobile SMS/WhatsApp notification (non-blocking failure safety)
+    // Fire Admin mobile WhatsApp (Meta Utility template w/ Accept/Reject buttons) & Fast2SMS alerts
     const alertMsg =
-      `Atul Salon: New booking request (${ref})!\n` +
+      `${settingsRow.brandName}: ${initialStatus === 'Confirmed' ? 'Auto-confirmed booking' : 'New booking request'} (${ref})!\n` +
       `Customer: ${created.customerName}${created.customerMobile ? ` (${created.customerMobile})` : ''}\n` +
       `Service: ${service.name} · ${settingsRow.currencySymbol}${finalAmount}\n` +
       `When: ${date}, ${timeLabel} IST\n` +
-      `Payment: ${paymentMethod === 'upi' ? `UPI pending (UTR ${utrNumber})` : 'Cash at salon'}`;
+      `Payment: ${paymentMethod === 'upi' ? `UPI pending (UTR ${utrNumber})` : 'Cash at salon'}\n` +
+      `Admin Login & Review: ${adminBookingUrl}`;
+
+    const smsMsg =
+      `${settingsRow.brandName} (${ref}): ${created.customerName}, ${service.name} on ${date} at ${formatMinutesTo12h(startMinutes)} IST. ` +
+      `Admin review: ${adminBookingUrl}`;
 
     const alertResults = await dispatchAdminMobileAlert({
       bookingId: id,
       bookingReference: ref,
-      recipientMobile: settingsRow.mobile,
+      recipientMobile: targetAdminMobile,
       messageBody: alertMsg,
+      smsMessageBody: smsMsg,
       enableSms: settingsRow.notifyAdminSms,
       enableWhatsapp: settingsRow.notifyAdminWhatsapp,
+      bookingMeta: {
+        customerName: created.customerName,
+        customerPhone: created.customerMobile || 'Not provided',
+        serviceName: service.name,
+        date,
+        timeLabel: `${formatMinutesTo12h(startMinutes)} IST`,
+        adminBookingUrl,
+      },
     }).catch((err) => {
       console.error('Admin mobile alert dispatch failed:', err);
       return [];
     });
 
-    res.status(201).json({booking: mapBooking(created), adminAlertResults: alertResults});
+    const [latestRow] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+    const mappedCreated = mapBooking(latestRow || created);
+
+    // Broadcast real-time updates to Admin mobile popup AND public slot/user views
+    broadcastAdminEvent('booking:created', {
+      booking: mappedCreated,
+      autoAccepted: initialStatus === 'Confirmed',
+    });
+    broadcastSlotChange({date, bookingId: id, status: initialStatus});
+
+    res.status(201).json({booking: mappedCreated, adminAlertResults: alertResults});
   } catch (err) {
+    if (isSlotConflictError(err)) {
+      res.status(409).json({
+        error: 'This slot was just reserved by another customer. Please pick another free time slot.',
+      });
+      return;
+    }
     console.error('Create booking failed:', err);
     res.status(500).json({error: 'Unable to submit booking. Please try again.'});
   }
@@ -1137,6 +1462,10 @@ app.post('/api/bookings/:id/cancel', requireAdminOrCustomerAuth, async (req: Aut
       res.status(403).json({error: 'You can only cancel your own bookings.'});
       return;
     }
+    if (existing.status !== 'Pending' && existing.status !== 'Confirmed') {
+      res.status(409).json({error: `Booking ${existing.reference} is already ${existing.status} and cannot be cancelled.`});
+      return;
+    }
     const check = canCustomerModifyBooking(mapBooking(existing), settingsRow.cancellationNoticeHours);
     if (!isAdmin && !check.allowed) {
       res.status(400).json({error: check.reason || 'Cancellation window has passed.'});
@@ -1145,17 +1474,22 @@ app.post('/api/bookings/:id/cancel', requireAdminOrCustomerAuth, async (req: Aut
     const [updated] = await db
       .update(bookings)
       .set({status: 'Cancelled', updatedAt: new Date()})
-      .where(eq(bookings.id, id))
+      .where(and(eq(bookings.id, id), inArray(bookings.status, ['Pending', 'Confirmed'])))
       .returning();
 
-    await notifyAdminsInApp({
-      title: `Cancelled: ${existing.customerFirstName}`,
-      message: `${existing.serviceName} (${existing.date} · ${formatMinutesTo12h(existing.startMinutes)}) was cancelled.`,
-      type: 'booking',
-      relatedBookingId: id,
-    });
+    if (!updated) {
+      res.status(409).json({error: `Booking ${existing.reference} status was already updated.`});
+      return;
+    }
 
-    res.json({booking: mapBooking(updated)});
+    const mappedUpdated = mapBooking(updated);
+    await db
+      .update(bookingActionTokens)
+      .set({usedAt: new Date(), actionTaken: 'cancelled'})
+      .where(and(eq(bookingActionTokens.bookingId, id), sql`${bookingActionTokens.usedAt} IS NULL`));
+    broadcastAdminEvent('booking:updated', {booking: mappedUpdated});
+    broadcastSlotChange({date: existing.date, bookingId: id, status: 'Cancelled'});
+    res.json({booking: mappedUpdated});
   } catch (err) {
     console.error('Cancel booking failed:', err);
     res.status(500).json({error: 'Unable to cancel booking.'});
@@ -1169,75 +1503,137 @@ app.post('/api/bookings/:id/reschedule', requireAdminOrCustomerAuth, async (req:
     const newStartMinutes = Number(req.body?.newStartMinutes);
     const isAdmin = Boolean(req.adminPrincipal);
 
+    if (!isValidCalendarDate(newDate) || !Number.isInteger(newStartMinutes) || newStartMinutes < 0 || newStartMinutes >= 1440) {
+      res.status(400).json({error: 'Please select a valid new date and time slot.'});
+      return;
+    }
+
     const settingsRow = await getSettingsRow();
-    const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
-    if (!existing) {
+    if (!isAdmin && !isWithinAdvanceWindow(newDate, settingsRow.maxAdvanceDays)) {
+      res.status(400).json({
+        error: `Appointments can only be rescheduled up to ${settingsRow.maxAdvanceDays} days in advance.`,
+      });
+      return;
+    }
+
+    const [precheck] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+    if (!precheck) {
       res.status(404).json({error: 'Booking not found.'});
       return;
     }
-    if (!isAdmin && (!req.dbUser || existing.customerId !== req.dbUser.id)) {
+    if (!isAdmin && (!req.dbUser || precheck.customerId !== req.dbUser.id)) {
       res.status(403).json({error: 'You can only reschedule your own bookings.'});
       return;
     }
+    if (precheck.status !== 'Pending' && precheck.status !== 'Confirmed') {
+      res.status(409).json({error: `Booking ${precheck.reference} is ${precheck.status} and cannot be rescheduled.`});
+      return;
+    }
     if (!isAdmin) {
-      const check = canCustomerModifyBooking(mapBooking(existing), settingsRow.cancellationNoticeHours);
+      const check = canCustomerModifyBooking(mapBooking(precheck), settingsRow.cancellationNoticeHours);
       if (!check.allowed) {
         res.status(400).json({error: check.reason || 'Cannot reschedule now.'});
         return;
       }
     }
 
-    const [dayBkgs, holRows, blkRows] = await Promise.all([
-      db.select().from(bookings).where(eq(bookings.date, newDate)),
-      db.select().from(holidays).where(eq(holidays.date, newDate)),
-      db.select().from(blockedTimes).where(eq(blockedTimes.date, newDate)),
-    ]);
+    // Lock involved dates in deterministic sorted order to prevent concurrent overlaps and deadlocks
+    const lockDates = Array.from(new Set([precheck.date, newDate])).sort();
+    const txOutcome = await db.transaction(async (tx) => {
+      for (const d of lockDates) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${d}))`);
+      }
 
-    const {holiday, lunchBreak, slots} = buildSlotsForDate({
-      date: newDate,
-      durationMinutes: existing.durationMinutes,
-      settings: mapSettings(settingsRow),
-      bookings: dayBkgs.map(mapBooking),
-      holidays: holRows,
-      blockedTimes: blkRows,
-      excludeBookingId: existing.id,
-      allowPastForWalkIn: isAdmin,
-    });
-    if (holiday) {
-      res.status(409).json({error: `${settingsRow.brandName} is closed on ${newDate} (${holiday.reason}).`});
-      return;
-    }
-    if (
-      lunchBreak.enabled &&
-      rangesOverlap(
-        newStartMinutes,
-        newStartMinutes + existing.durationMinutes,
-        lunchBreak.startMinutes,
-        lunchBreak.endMinutes
-      )
-    ) {
-      res.status(409).json({
-        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
-      });
-      return;
-    }
-    const match = slots.find((sl) => sl.startMinutes === newStartMinutes);
-    if (!match || match.state !== 'free') {
-      res.status(409).json({error: 'Selected time slot is unavailable for full service duration.'});
-      return;
-    }
+      const [existing] = await tx.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+      if (!existing || (existing.status !== 'Pending' && existing.status !== 'Confirmed')) {
+        return {ok: false as const, status: 409, error: 'Booking can no longer be rescheduled.'};
+      }
 
-    const [updated] = await db
-      .update(bookings)
-      .set({
+      const [dayBkgs, holRows, blkRows] = await Promise.all([
+        tx.select().from(bookings).where(eq(bookings.date, newDate)),
+        tx.select().from(holidays).where(eq(holidays.date, newDate)),
+        tx.select().from(blockedTimes).where(eq(blockedTimes.date, newDate)),
+      ]);
+
+      const {holiday, lunchBreak, slots} = buildSlotsForDate({
         date: newDate,
-        startMinutes: newStartMinutes,
-        endMinutes: newStartMinutes + existing.durationMinutes,
-        status: !isAdmin && existing.status === 'Confirmed' ? 'Pending' : existing.status,
-        updatedAt: new Date(),
-      })
-      .where(eq(bookings.id, id))
-      .returning();
+        durationMinutes: existing.durationMinutes,
+        settings: mapSettings(settingsRow),
+        bookings: dayBkgs.map(mapBooking),
+        holidays: holRows,
+        blockedTimes: blkRows,
+        excludeBookingId: existing.id,
+        allowPastForWalkIn: isAdmin,
+      });
+      if (holiday) {
+        return {
+          ok: false as const,
+          status: 409,
+          error: `${settingsRow.brandName} is closed on ${newDate} (${holiday.reason}).`,
+        };
+      }
+      if (
+        lunchBreak.enabled &&
+        rangesOverlap(
+          newStartMinutes,
+          newStartMinutes + existing.durationMinutes,
+          lunchBreak.startMinutes,
+          lunchBreak.endMinutes
+        )
+      ) {
+        return {
+          ok: false as const,
+          status: 409,
+          error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
+        };
+      }
+      const match = slots.find((sl) => sl.startMinutes === newStartMinutes);
+      if (!match || match.state !== 'free') {
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'Selected time slot is unavailable for full service duration.',
+        };
+      }
+
+      const nextStatus: BookingStatus =
+        !isAdmin && existing.status === 'Confirmed' && !settingsRow.autoAcceptBookings
+          ? 'Pending'
+          : (existing.status as BookingStatus);
+
+      const [updated] = await tx
+        .update(bookings)
+        .set({
+          date: newDate,
+          startMinutes: newStartMinutes,
+          endMinutes: newStartMinutes + existing.durationMinutes,
+          status: nextStatus,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(bookings.id, id), inArray(bookings.status, ['Pending', 'Confirmed'])))
+        .returning();
+
+      if (!updated) {
+        return {ok: false as const, status: 409, error: 'Booking status changed while rescheduling.'};
+      }
+
+      const revertedToPending = existing.status === 'Confirmed' && nextStatus === 'Pending';
+      if (revertedToPending) {
+        await tx
+          .update(bookingActionTokens)
+          .set({usedAt: new Date(), actionTaken: 'rescheduled'})
+          .where(and(eq(bookingActionTokens.bookingId, id), sql`${bookingActionTokens.usedAt} IS NULL`));
+      }
+
+      return {ok: true as const, existing, updated, revertedToPending};
+    });
+
+    if (!txOutcome.ok) {
+      res.status(txOutcome.status).json({error: txOutcome.error});
+      return;
+    }
+
+    const {existing, updated, revertedToPending} = txOutcome;
 
     if (existing.customerId) {
       await createNotificationForUser(existing.customerId, {
@@ -1248,8 +1644,53 @@ app.post('/api/bookings/:id/reschedule', requireAdminOrCustomerAuth, async (req:
       });
     }
 
-    res.json({booking: mapBooking(updated)});
+    if (!isAdmin && revertedToPending) {
+      const origin = resolveAppOrigin(req);
+      const adminBookingUrl = origin
+        ? `${origin}/admin?booking=${encodeURIComponent(id)}`
+        : `/admin?booking=${encodeURIComponent(id)}`;
+      const timeRange = `${formatMinutesTo12h(newStartMinutes)} - ${formatMinutesTo12h(
+        newStartMinutes + existing.durationMinutes
+      )}`;
+      const targetAdminMobile = resolveAdminMobile(settingsRow.mobile);
+      await dispatchAdminMobileAlert({
+        bookingId: id,
+        bookingReference: existing.reference,
+        recipientMobile: targetAdminMobile,
+        messageBody:
+          `${settingsRow.brandName} (RESCHEDULED ${existing.reference}): Needs confirmation.\n` +
+          `Customer: ${existing.customerName}\n` +
+          `Service: ${existing.serviceName}\n` +
+          `New Time: ${newDate}, ${timeRange} IST\n` +
+          `Admin Login & Review: ${adminBookingUrl}`,
+        smsMessageBody:
+          `${settingsRow.brandName} (${existing.reference}) rescheduled by ${existing.customerName} to ${newDate} ${formatMinutesTo12h(newStartMinutes)} IST. Admin review: ${adminBookingUrl}`,
+        enableSms: settingsRow.notifyAdminSms,
+        enableWhatsapp: settingsRow.notifyAdminWhatsapp,
+        bookingMeta: {
+          customerName: existing.customerName,
+          customerPhone: existing.customerMobile || 'Not provided',
+          serviceName: existing.serviceName,
+          date: newDate,
+          timeLabel: `${formatMinutesTo12h(newStartMinutes)} IST`,
+          adminBookingUrl,
+        },
+      }).catch((err) => console.error('Reschedule alert dispatch failed:', err));
+    }
+
+    const [latestRow] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+    const mappedUpdated = mapBooking(latestRow || updated);
+    broadcastAdminEvent('booking:updated', {booking: mappedUpdated});
+    if (existing.date !== newDate) {
+      broadcastSlotChange({date: existing.date, bookingId: id, status: 'Rescheduled'});
+    }
+    broadcastSlotChange({date: newDate, bookingId: id, status: mappedUpdated.status});
+    res.json({booking: mappedUpdated});
   } catch (err) {
+    if (isSlotConflictError(err)) {
+      res.status(409).json({error: 'Selected time slot is no longer available.'});
+      return;
+    }
     console.error('Reschedule booking failed:', err);
     res.status(500).json({error: 'Unable to reschedule booking.'});
   }
@@ -1356,8 +1797,14 @@ app.post('/api/admin/walk-in', requireAdminAuth, async (req: AuthRequest, res: R
     const startMinutes = Number(req.body?.startMinutes);
     const paymentMethod: PaymentMethod = req.body?.paymentMethod === 'upi' ? 'upi' : 'cash';
 
-    if (!customerName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(startMinutes)) {
-      res.status(400).json({error: 'Please fill guest name, date, and slot.'});
+    if (
+      !customerName ||
+      !isValidCalendarDate(date) ||
+      !Number.isInteger(startMinutes) ||
+      startMinutes < 0 ||
+      startMinutes >= 1440
+    ) {
+      res.status(400).json({error: 'Please fill guest name, valid date, and slot.'});
       return;
     }
 
@@ -1367,70 +1814,87 @@ app.post('/api/admin/walk-in', requireAdminAuth, async (req: AuthRequest, res: R
       return;
     }
 
-    const [dayBkgs, holRows, blkRows] = await Promise.all([
-      db.select().from(bookings).where(eq(bookings.date, date)),
-      db.select().from(holidays).where(eq(holidays.date, date)),
-      db.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
-    ]);
+    const txOutcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${date}))`);
 
-    const {lunchBreak, slots} = buildSlotsForDate({
-      date,
-      durationMinutes: service.durationMinutes,
-      settings: mapSettings(settingsRow),
-      bookings: dayBkgs.map(mapBooking),
-      holidays: holRows,
-      blockedTimes: blkRows,
-      allowPastForWalkIn: true,
-    });
-    if (
-      lunchBreak.enabled &&
-      rangesOverlap(
-        startMinutes,
-        startMinutes + service.durationMinutes,
-        lunchBreak.startMinutes,
-        lunchBreak.endMinutes
-      )
-    ) {
-      res.status(409).json({
-        error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
+      const [dayBkgs, holRows, blkRows] = await Promise.all([
+        tx.select().from(bookings).where(eq(bookings.date, date)),
+        tx.select().from(holidays).where(eq(holidays.date, date)),
+        tx.select().from(blockedTimes).where(eq(blockedTimes.date, date)),
+      ]);
+
+      const {lunchBreak, slots} = buildSlotsForDate({
+        date,
+        durationMinutes: service.durationMinutes,
+        settings: mapSettings(settingsRow),
+        bookings: dayBkgs.map(mapBooking),
+        holidays: holRows,
+        blockedTimes: blkRows,
+        allowPastForWalkIn: true,
       });
+      if (
+        lunchBreak.enabled &&
+        rangesOverlap(
+          startMinutes,
+          startMinutes + service.durationMinutes,
+          lunchBreak.startMinutes,
+          lunchBreak.endMinutes
+        )
+      ) {
+        return {
+          ok: false as const,
+          error: `${formatTimeRangeHHMM(lunchBreak.startTime, lunchBreak.endTime)} is reserved for ${lunchBreak.label}. Please choose another slot.`,
+        };
+      }
+      const match = slots.find((sl) => sl.startMinutes === startMinutes);
+      if (!match || match.state !== 'free') {
+        return {ok: false as const, error: 'Slot unavailable for walk-in.'};
+      }
+
+      const ref = await nextReference(tx);
+      const [created] = await tx
+        .insert(bookings)
+        .values({
+          id: uid('bkg'),
+          reference: ref,
+          customerId: null,
+          customerName,
+          customerFirstName: extractFirstName(customerName),
+          customerMobile,
+          customerEmail: '',
+          isWalkIn: true,
+          serviceId: service.id,
+          serviceName: service.name,
+          date,
+          startMinutes,
+          endMinutes: startMinutes + service.durationMinutes,
+          durationMinutes: service.durationMinutes,
+          basePrice: service.price,
+          discountAmount: 0,
+          finalAmount: service.price,
+          status: 'Confirmed',
+          paymentMethod,
+          paymentStatus: 'unpaid',
+        })
+        .returning();
+
+      return {ok: true as const, created};
+    });
+
+    if (!txOutcome.ok) {
+      res.status(409).json({error: txOutcome.error});
       return;
     }
-    const match = slots.find((sl) => sl.startMinutes === startMinutes);
-    if (!match || match.state !== 'free') {
+
+    const mappedWalkIn = mapBooking(txOutcome.created);
+    broadcastAdminEvent('booking:updated', {booking: mappedWalkIn});
+    broadcastSlotChange({date, bookingId: mappedWalkIn.id, status: 'Confirmed'});
+    res.status(201).json({booking: mappedWalkIn});
+  } catch (err) {
+    if (isSlotConflictError(err)) {
       res.status(409).json({error: 'Slot unavailable for walk-in.'});
       return;
     }
-
-    const ref = await nextReference();
-    const [created] = await db
-      .insert(bookings)
-      .values({
-        id: uid('bkg'),
-        reference: ref,
-        customerId: null,
-        customerName,
-        customerFirstName: extractFirstName(customerName),
-        customerMobile,
-        customerEmail: '',
-        isWalkIn: true,
-        serviceId: service.id,
-        serviceName: service.name,
-        date,
-        startMinutes,
-        endMinutes: startMinutes + service.durationMinutes,
-        durationMinutes: service.durationMinutes,
-        basePrice: service.price,
-        discountAmount: 0,
-        finalAmount: service.price,
-        status: 'Confirmed',
-        paymentMethod,
-        paymentStatus: 'unpaid',
-      })
-      .returning();
-
-    res.status(201).json({booking: mapBooking(created)});
-  } catch (err) {
     console.error('Walk-in creation failed:', err);
     res.status(500).json({error: 'Unable to add walk-in booking.'});
   }
@@ -1439,15 +1903,53 @@ app.post('/api/admin/walk-in', requireAdminAuth, async (req: AuthRequest, res: R
 app.post('/api/admin/bookings/:id/status', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
+    const allowedStatuses: BookingStatus[] = [
+      'Pending',
+      'Confirmed',
+      'Rejected',
+      'Completed',
+      'Cancelled',
+      'No-show',
+    ];
     const status = String(req.body?.status || '') as BookingStatus;
+    if (!allowedStatuses.includes(status)) {
+      res.status(400).json({error: 'Invalid booking status value.'});
+      return;
+    }
     const rejectionReason = String(req.body?.rejectionReason || '').trim();
     if (status === 'Rejected' && !rejectionReason) {
       res.status(400).json({error: 'Please provide a rejection reason.'});
       return;
     }
+
+    const settingsRow = await getSettingsRow();
     const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
     if (!existing) {
       res.status(404).json({error: 'Booking not found.'});
+      return;
+    }
+
+    // Disallow transitions out of terminal states
+    if (['Completed', 'Cancelled', 'Rejected', 'No-show'].includes(existing.status)) {
+      res.status(409).json({
+        error: `Booking ${existing.reference} is already ${existing.status} and cannot be changed.`,
+        booking: mapBooking(existing),
+      });
+      return;
+    }
+    // Only a Pending booking can be Accepted (Confirmed); reject/complete transitions follow allowed lifecycle
+    if (status === 'Confirmed' && existing.status !== 'Pending') {
+      res.status(409).json({
+        error: `Booking ${existing.reference} is already ${existing.status}. Repeated accept taps have no effect.`,
+        booking: mapBooking(existing),
+      });
+      return;
+    }
+    if (status === 'Rejected' && existing.status !== 'Pending' && existing.status !== 'Confirmed') {
+      res.status(409).json({
+        error: `Booking ${existing.reference} is already ${existing.status}.`,
+        booking: mapBooking(existing),
+      });
       return;
     }
 
@@ -1455,6 +1957,11 @@ app.post('/api/admin/bookings/:id/status', requireAdminAuth, async (req: AuthReq
       status === 'Completed' && existing.paymentMethod === 'cash' && existing.paymentStatus === 'unpaid'
         ? 'paid'
         : existing.paymentStatus;
+
+    const statusCondition =
+      status === 'Confirmed'
+        ? and(eq(bookings.id, id), eq(bookings.status, 'Pending'))
+        : and(eq(bookings.id, id), inArray(bookings.status, ['Pending', 'Confirmed']));
 
     const [updated] = await db
       .update(bookings)
@@ -1464,15 +1971,20 @@ app.post('/api/admin/bookings/:id/status', requireAdminAuth, async (req: AuthReq
         paymentStatus: nextPaymentStatus,
         updatedAt: new Date(),
       })
-      .where(eq(bookings.id, id))
+      .where(statusCondition)
       .returning();
+
+    if (!updated) {
+      res.status(409).json({error: `Booking ${existing.reference} status was already updated.`});
+      return;
+    }
 
     if (existing.customerId) {
       let title = `Booking ${status}`;
       let message = `Your ${existing.serviceName} (${existing.date} · ${formatMinutesTo12h(existing.startMinutes)}) is now ${status}.`;
       if (status === 'Confirmed') {
         title = 'Booking Confirmed';
-        message = `Atul confirmed your ${existing.serviceName} on ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)}.`;
+        message = `${settingsRow.ownerName} confirmed your ${existing.serviceName} on ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)}.`;
       } else if (status === 'Rejected') {
         title = 'Booking Request Declined';
         message = `Your request for ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)} could not be accepted. Reason: ${rejectionReason}`;
@@ -1485,17 +1997,92 @@ app.post('/api/admin/bookings/:id/status', requireAdminAuth, async (req: AuthReq
       });
     }
 
-    res.json({booking: mapBooking(updated)});
+    const mappedUpdated = mapBooking(updated);
+    if (status === 'Confirmed' || status === 'Rejected' || status === 'Cancelled') {
+      await db
+        .update(bookingActionTokens)
+        .set({usedAt: new Date(), actionTaken: status.toLowerCase()})
+        .where(and(eq(bookingActionTokens.bookingId, id), sql`${bookingActionTokens.usedAt} IS NULL`));
+    }
+    broadcastAdminEvent('booking:updated', {booking: mappedUpdated});
+    broadcastSlotChange({date: updated.date, bookingId: id, status});
+    res.json({booking: mappedUpdated});
   } catch (err) {
     console.error('Update booking status failed:', err);
     res.status(500).json({error: 'Unable to update booking status.'});
   }
 });
 
+// Retry sending failed WhatsApp / SMS alert for a specific booking
+app.post('/api/admin/bookings/:id/retry-alert', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id;
+    const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+    if (!existing) {
+      res.status(404).json({error: 'Booking not found.'});
+      return;
+    }
+
+    const settingsRow = await getSettingsRow();
+    const targetAdminMobile = resolveAdminMobile(settingsRow.mobile);
+    const origin = resolveAppOrigin(req);
+    const adminBookingUrl = origin
+      ? `${origin}/admin?booking=${encodeURIComponent(id)}`
+      : `/admin?booking=${encodeURIComponent(id)}`;
+    const timeRange = `${formatMinutesTo12h(existing.startMinutes)} - ${formatMinutesTo12h(existing.endMinutes)}`;
+
+    const alertMsg =
+      `${settingsRow.brandName} (RETRY ${existing.reference}): ${existing.status} request\n` +
+      `Customer: ${existing.customerName}${existing.customerMobile ? ` (${existing.customerMobile})` : ''}\n` +
+      `Service: ${existing.serviceName} · ${settingsRow.currencySymbol}${existing.finalAmount}\n` +
+      `When: ${existing.date}, ${timeRange} IST\n` +
+      `Admin Login & Review: ${adminBookingUrl}`;
+    const smsMsg =
+      `${settingsRow.brandName} (${existing.reference}): ${existing.customerName}, ${existing.serviceName} on ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)} IST. ` +
+      `Admin review: ${adminBookingUrl}`;
+
+    const results = await dispatchAdminMobileAlert({
+      bookingId: existing.id,
+      bookingReference: existing.reference,
+      recipientMobile: targetAdminMobile,
+      messageBody: alertMsg,
+      smsMessageBody: smsMsg,
+      enableSms: settingsRow.notifyAdminSms,
+      enableWhatsapp: settingsRow.notifyAdminWhatsapp,
+      bookingMeta: {
+        customerName: existing.customerName,
+        customerPhone: existing.customerMobile || 'Not provided',
+        serviceName: existing.serviceName,
+        date: existing.date,
+        timeLabel: `${formatMinutesTo12h(existing.startMinutes)} IST`,
+        adminBookingUrl,
+      },
+    });
+
+    const [updated] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+    const mapped = mapBooking(updated || existing);
+    broadcastAdminEvent('booking:updated', {booking: mapped});
+    res.json({booking: mapped, results});
+  } catch (err) {
+    console.error('Retry booking alert failed:', err);
+    res.status(500).json({error: 'Could not retry mobile alert.'});
+  }
+});
+
 app.post('/api/admin/bookings/:id/payment', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id;
+    const allowedPaymentStatuses: PaymentStatus[] = [
+      'unpaid',
+      'verification_pending',
+      'paid',
+      'refunded',
+    ];
     const paymentStatus = String(req.body?.paymentStatus || '') as PaymentStatus;
+    if (!allowedPaymentStatuses.includes(paymentStatus)) {
+      res.status(400).json({error: 'Invalid payment status value.'});
+      return;
+    }
     const settingsRow = await getSettingsRow();
     const [existing] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
     if (!existing) {
@@ -1713,11 +2300,51 @@ app.patch('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res:
     const current = await getSettingsRow();
     const rawUpi = req.body?.upiId !== undefined ? String(req.body.upiId).trim() : current.upiId;
     if (rawUpi && !isValidUpiId(rawUpi)) {
-      res.status(400).json({error: 'Enter a valid UPI ID (e.g. atultathe@okaxis), or leave blank to switch off UPI.'});
+      res.status(400).json({error: 'Enter a valid UPI ID (e.g. name@okaxis), or leave blank to switch off UPI.'});
       return;
     }
     const mobile =
       req.body?.mobile !== undefined ? String(req.body.mobile).replace(/\D/g, '') : current.mobile;
+    if (req.body?.mobile !== undefined && !/^[6-9]\d{9}$/.test(mobile)) {
+      res.status(400).json({error: 'Enter a valid 10-digit Indian mobile number for admin alerts.'});
+      return;
+    }
+
+    const nextLogoUrl =
+      req.body?.logoUrl !== undefined ? String(req.body.logoUrl).trim() : current.logoUrl;
+    if (!isSafeLogoUrl(nextLogoUrl)) {
+      res.status(400).json({
+        error: 'Logo must be a relative / path, an https:// URL, or a small PNG/JPEG/WEBP/SVG image upload.',
+      });
+      return;
+    }
+
+    const nextInterval =
+      req.body?.slotIntervalMinutes !== undefined
+        ? Number(req.body.slotIntervalMinutes)
+        : current.slotIntervalMinutes;
+    if (!Number.isInteger(nextInterval) || nextInterval < 10 || nextInterval > 60) {
+      res.status(400).json({error: 'Slot interval must be between 10 and 60 minutes.'});
+      return;
+    }
+
+    const nextNoticeHours =
+      req.body?.cancellationNoticeHours !== undefined
+        ? Number(req.body.cancellationNoticeHours)
+        : current.cancellationNoticeHours;
+    if (!Number.isInteger(nextNoticeHours) || nextNoticeHours < 0 || nextNoticeHours > 72) {
+      res.status(400).json({error: 'Cancellation notice hours must be between 0 and 72.'});
+      return;
+    }
+
+    const nextMaxAdvanceDays =
+      req.body?.maxAdvanceDays !== undefined
+        ? Number(req.body.maxAdvanceDays)
+        : current.maxAdvanceDays;
+    if (!Number.isInteger(nextMaxAdvanceDays) || nextMaxAdvanceDays < 1 || nextMaxAdvanceDays > 365) {
+      res.status(400).json({error: 'Advance booking window must be between 1 and 365 days.'});
+      return;
+    }
 
     const nextBrandName =
       req.body?.brandName !== undefined
@@ -1791,21 +2418,21 @@ app.patch('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res:
         lunchBreakStart: nextLunchStart,
         lunchBreakEnd: nextLunchEnd,
         lunchBreakLabel: nextLunchLabel,
-        slotIntervalMinutes:
-          req.body?.slotIntervalMinutes !== undefined
-            ? Number(req.body.slotIntervalMinutes)
-            : current.slotIntervalMinutes,
-        cancellationNoticeHours:
-          req.body?.cancellationNoticeHours !== undefined
-            ? Number(req.body.cancellationNoticeHours)
-            : current.cancellationNoticeHours,
+        slotIntervalMinutes: nextInterval,
+        cancellationNoticeHours: nextNoticeHours,
         upiId: rawUpi,
+        logoUrl: nextLogoUrl,
+        maxAdvanceDays: nextMaxAdvanceDays,
         notifyAdminSms:
           req.body?.notifyAdminSms !== undefined ? Boolean(req.body.notifyAdminSms) : current.notifyAdminSms,
         notifyAdminWhatsapp:
           req.body?.notifyAdminWhatsapp !== undefined
             ? Boolean(req.body.notifyAdminWhatsapp)
             : current.notifyAdminWhatsapp,
+        autoAcceptBookings:
+          req.body?.autoAcceptBookings !== undefined
+            ? Boolean(req.body.autoAcceptBookings)
+            : current.autoAcceptBookings,
         updatedAt: new Date(),
       })
       .where(eq(salonSettings.id, 1))
@@ -1815,6 +2442,397 @@ app.patch('/api/admin/settings', requireAdminAuth, async (req: AuthRequest, res:
   } catch (err) {
     console.error('Update settings failed:', err);
     res.status(500).json({error: 'Unable to save settings.'});
+  }
+});
+
+// Real-time Server-Sent Events stream for Admin mobile pop-up booking alerts
+app.get('/api/admin/events', requireAdminAuth, (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  adminEventClients.add(res);
+  res.write(
+    `event: connected\ndata: ${JSON.stringify({ok: true, admin: req.adminPrincipal?.username || 'admin'})}\n\n`
+  );
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      adminEventClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    adminEventClients.delete(res);
+  });
+});
+
+// Quick-Action read & response endpoints (STRICT Admin authentication required)
+app.get('/api/quick-action', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await ensureSeeded();
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `qa:${clientIp}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many requests. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    const rawToken = String(req.query.token || '').trim();
+    if (!rawToken.startsWith('qat_') || rawToken.length < 20) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'Invalid mobile quick-action link.'});
+      return;
+    }
+    const tokenHash = hashSessionToken(rawToken);
+    const [row] = await db
+      .select()
+      .from(bookingActionTokens)
+      .where(eq(bookingActionTokens.tokenHash, tokenHash))
+      .limit(1);
+
+    if (!row) {
+      recordLoginFailure(rateKey);
+      res.status(404).json({error: 'Quick-action link not found or revoked.'});
+      return;
+    }
+    const [bkg] = await db.select().from(bookings).where(eq(bookings.id, row.bookingId)).limit(1);
+    if (!bkg) {
+      res.status(404).json({error: 'Booking no longer exists.'});
+      return;
+    }
+    const settingsRow = await getSettingsRow();
+    const expired = row.expiresAt.getTime() <= Date.now();
+    res.json({
+      booking: mapBooking(bkg),
+      currencySymbol: settingsRow.currencySymbol,
+      brandName: settingsRow.brandName,
+      alreadyUsed: Boolean(row.usedAt),
+      actionTaken: row.actionTaken ?? null,
+      expired,
+    });
+  } catch (err) {
+    console.error('Quick action lookup failed:', err);
+    res.status(500).json({error: 'Unable to load booking action.'});
+  }
+});
+
+app.post('/api/quick-action/respond', requireAdminAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await ensureSeeded();
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rateKey = `qa:${clientIp}`;
+    const limit = checkLoginRateLimit(rateKey);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({
+        error: `Too many requests. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+      });
+      return;
+    }
+
+    const rawToken = String(req.body?.token || '').trim();
+    const action = req.body?.action === 'reject' ? 'reject' : 'accept';
+    const rejectionReason = String(req.body?.rejectionReason || '').trim();
+
+    if (!rawToken.startsWith('qat_') || rawToken.length < 20) {
+      recordLoginFailure(rateKey);
+      res.status(400).json({error: 'Invalid mobile quick-action link.'});
+      return;
+    }
+
+    const settingsRow = await getSettingsRow();
+    const tokenHash = hashSessionToken(rawToken);
+    const now = new Date();
+    const [tokenRow] = await db
+      .select()
+      .from(bookingActionTokens)
+      .where(eq(bookingActionTokens.tokenHash, tokenHash))
+      .limit(1);
+
+    if (!tokenRow) {
+      recordLoginFailure(rateKey);
+      res.status(404).json({error: 'Quick-action link not found.'});
+      return;
+    }
+    if (tokenRow.usedAt) {
+      const [existingBkg] = await db
+        .select()
+        .from(bookings)
+        .where(eq(bookings.id, tokenRow.bookingId))
+        .limit(1);
+      res.status(409).json({
+        error: `This request was already ${tokenRow.actionTaken || 'processed'}.`,
+        booking: existingBkg ? mapBooking(existingBkg) : undefined,
+      });
+      return;
+    }
+    if (tokenRow.expiresAt.getTime() <= now.getTime()) {
+      res.status(410).json({error: 'This mobile action link has expired. Open the Admin Portal to manage this booking.'});
+      return;
+    }
+
+    const [claimed] = await db
+      .update(bookingActionTokens)
+      .set({usedAt: now, actionTaken: action})
+      .where(and(eq(bookingActionTokens.tokenHash, tokenHash), sql`${bookingActionTokens.usedAt} IS NULL`))
+      .returning();
+
+    if (!claimed) {
+      res.status(409).json({error: 'This request has already been processed.'});
+      return;
+    }
+
+    const [existing] = await db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.id, claimed.bookingId))
+      .limit(1);
+    if (!existing) {
+      res.status(404).json({error: 'Booking not found.'});
+      return;
+    }
+    if (existing.status !== 'Pending') {
+      res.status(409).json({
+        error: `This booking is already ${existing.status}.`,
+        booking: mapBooking(existing),
+      });
+      return;
+    }
+
+    const nextStatus: BookingStatus = action === 'accept' ? 'Confirmed' : 'Rejected';
+    const finalReason =
+      action === 'reject'
+        ? rejectionReason || 'Slot unavailable — please choose another time.'
+        : existing.rejectionReason;
+
+    const [updated] = await db
+      .update(bookings)
+      .set({
+        status: nextStatus,
+        rejectionReason: finalReason,
+        updatedAt: now,
+      })
+      .where(and(eq(bookings.id, existing.id), eq(bookings.status, 'Pending')))
+      .returning();
+
+    if (!updated) {
+      res.status(409).json({error: 'Booking status was already updated.'});
+      return;
+    }
+
+    if (existing.customerId) {
+      await createNotificationForUser(existing.customerId, {
+        title: action === 'accept' ? 'Booking Confirmed' : 'Booking Request Declined',
+        message:
+          action === 'accept'
+            ? `${settingsRow.ownerName} confirmed your ${existing.serviceName} on ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)}.`
+            : `Your request for ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)} could not be accepted. Reason: ${finalReason}`,
+        type: 'booking',
+        relatedBookingId: existing.id,
+      });
+    }
+
+    const mapped = mapBooking(updated);
+    broadcastAdminEvent('booking:updated', {booking: mapped});
+    broadcastSlotChange({date: updated.date, bookingId: mapped.id, status: updated.status});
+    res.json({booking: mapped, actionTaken: action});
+  } catch (err) {
+    console.error('Quick action respond failed:', err);
+    res.status(500).json({error: 'Unable to process quick action.'});
+  }
+});
+
+// Privacy-safe public Realtime SSE stream (no PII: exposes only date + bookingId + status)
+app.get('/api/realtime/slots', (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  publicRealtimeClients.add(res);
+  res.write(`event: connected\ndata: ${JSON.stringify({ok: true})}\n\n`);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      publicRealtimeClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    publicRealtimeClients.delete(res);
+  });
+});
+
+// Meta WhatsApp Cloud API Webhook verification (GET)
+app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
+  const verifyToken = (process.env['WHATSAPP_VERIFY_TOKEN'] || '').trim();
+  if (!verifyToken) {
+    res.status(503).type('text/plain').send('WHATSAPP_VERIFY_TOKEN not configured');
+    return;
+  }
+  const mode = String(req.query['hub.mode'] || '');
+  const token = String(req.query['hub.verify_token'] || '');
+  const challenge = String(req.query['hub.challenge'] || '');
+
+  if (timingSafeEqualText(mode, 'subscribe') && timingSafeEqualText(token, verifyToken)) {
+    res.status(200).type('text/plain').send(challenge);
+    return;
+  }
+  res.status(403).type('text/plain').send('Forbidden');
+});
+
+// Meta WhatsApp Cloud API Webhook receiver (POST) with HMAC-SHA256 verification
+app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
+  try {
+    const appSecret = (process.env['WHATSAPP_APP_SECRET'] || '').trim();
+    if (!appSecret) {
+      res.status(503).json({error: 'WHATSAPP_APP_SECRET not configured'});
+      return;
+    }
+
+    const sigHeader = String(req.get('x-hub-signature-256') || '');
+    const rawBody = (req as Request & {rawBody?: Buffer}).rawBody;
+    if (!rawBody || !sigHeader.startsWith('sha256=')) {
+      res.status(401).json({error: 'Missing webhook signature'});
+      return;
+    }
+
+    const expectedSig = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
+    if (!timingSafeEqualText(sigHeader, expectedSig)) {
+      res.status(401).json({error: 'Invalid webhook signature'});
+      return;
+    }
+
+    const settingsRow = await getSettingsRow();
+    const adminMobile10 = resolveAdminMobile(settingsRow.mobile);
+
+    const body = req.body as {
+      entry?: Array<{
+        changes?: Array<{
+          value?: {
+            messages?: Array<{
+              from?: string;
+              type?: string;
+              button?: {payload?: string; text?: string};
+              interactive?: {button_reply?: {id?: string; title?: string}};
+              text?: {body?: string};
+            }>;
+          };
+        }>;
+      }>;
+    };
+
+    for (const entry of body.entry || []) {
+      for (const change of entry.changes || []) {
+        for (const msg of change.value?.messages || []) {
+          const sender10 = normalizeIndianMobile(msg.from || '');
+          if (sender10 !== adminMobile10) {
+            console.warn(`Ignored WhatsApp webhook reply from non-admin number: ${sender10}`);
+            continue;
+          }
+
+          const rawPayload =
+            msg.button?.payload ||
+            msg.interactive?.button_reply?.id ||
+            msg.text?.body ||
+            '';
+          const normalized = String(rawPayload).trim();
+          const match = normalized.match(/^(ACCEPT|REJECT)_([A-Za-z0-9-]+)$/i);
+          if (!match) continue;
+
+          const actionWord = match[1].toUpperCase() === 'ACCEPT' ? 'accept' : 'reject';
+          const bookingId = match[2];
+
+          const [existing] = await db
+            .select()
+            .from(bookings)
+            .where(eq(bookings.id, bookingId))
+            .limit(1);
+          if (!existing) {
+            await sendWhatsAppAdminConfirmation(
+              adminMobile10,
+              `Booking ${bookingId} was not found.`
+            );
+            continue;
+          }
+
+          const nextStatus: BookingStatus = actionWord === 'accept' ? 'Confirmed' : 'Rejected';
+          const reason =
+            actionWord === 'reject'
+              ? 'Declined by salon admin via WhatsApp'
+              : existing.rejectionReason;
+
+          // Atomic guard: ONLY a Pending booking may transition
+          const [updated] = await db
+            .update(bookings)
+            .set({
+              status: nextStatus,
+              rejectionReason: reason,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(bookings.id, bookingId), eq(bookings.status, 'Pending')))
+            .returning();
+
+          if (!updated) {
+            await sendWhatsAppAdminConfirmation(
+              adminMobile10,
+              `No change: Booking ${existing.reference} (${existing.customerFirstName}) is already ${existing.status}.`
+            );
+            continue;
+          }
+
+          await db
+            .update(bookingActionTokens)
+            .set({usedAt: new Date(), actionTaken: actionWord})
+            .where(
+              and(eq(bookingActionTokens.bookingId, bookingId), sql`${bookingActionTokens.usedAt} IS NULL`)
+            );
+
+          if (existing.customerId) {
+            await createNotificationForUser(existing.customerId, {
+              title: actionWord === 'accept' ? 'Booking Confirmed' : 'Booking Request Declined',
+              message:
+                actionWord === 'accept'
+                  ? `${settingsRow.ownerName} confirmed your ${existing.serviceName} on ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)}.`
+                  : `Your request for ${existing.date} at ${formatMinutesTo12h(existing.startMinutes)} could not be accepted. Reason: ${reason}`,
+              type: 'booking',
+              relatedBookingId: bookingId,
+            });
+          }
+
+          const mapped = mapBooking(updated);
+          broadcastAdminEvent('booking:updated', {booking: mapped});
+          broadcastSlotChange({date: updated.date, bookingId: updated.id, status: updated.status});
+
+          const confirmText =
+            actionWord === 'accept'
+              ? `Confirmed: ${updated.reference} (${updated.customerName}, ${updated.serviceName} on ${updated.date} at ${formatMinutesTo12h(updated.startMinutes)} IST).`
+              : `Rejected: ${updated.reference} (${updated.customerName}, ${updated.date} at ${formatMinutesTo12h(updated.startMinutes)} IST). The slot is now free.`;
+          await sendWhatsAppAdminConfirmation(adminMobile10, confirmText);
+        }
+      }
+    }
+
+    res.status(200).json({received: true});
+  } catch (err) {
+    console.error('WhatsApp webhook error:', err);
+    res.status(500).json({error: 'Webhook processing error'});
   }
 });
 
@@ -1836,11 +2854,11 @@ app.get('/api/admin/alerts', requireAdminAuth, async (_req: AuthRequest, res: Re
   }
 });
 
-app.post('/api/admin/alerts/test', requireAdminAuth, async (_req: AuthRequest, res: Response) => {
+app.post('/api/admin/alerts/test', requireAdminAuth, async (req: AuthRequest, res: Response) => {
   try {
     const settingsRow = await getSettingsRow();
     const messageBody =
-      `Atul Salon TEST alert: Mobile booking notifications are wired to +91${settingsRow.mobile}. ` +
+      `${settingsRow.brandName} TEST alert: Mobile booking notifications are wired to +91${settingsRow.mobile}. ` +
       `You will receive an alert here whenever a customer requests a new slot.`;
     const results = await dispatchAdminMobileAlert({
       bookingId: null,
@@ -1850,7 +2868,41 @@ app.post('/api/admin/alerts/test', requireAdminAuth, async (_req: AuthRequest, r
       enableSms: settingsRow.notifyAdminSms,
       enableWhatsapp: settingsRow.notifyAdminWhatsapp,
     });
-    res.json({results, providers: getMobileAlertProviderStatus()});
+
+    const today = getNowIST().date;
+    const nowMinutes = getNowIST().minutes;
+    const sampleBooking: BookingRecord = {
+      id: `test-popup-${Date.now().toString(36)}`,
+      reference: 'TEST-LIVE',
+      customerId: null,
+      customerName: 'Rohan Kulkarni (Test)',
+      customerFirstName: 'Rohan',
+      customerMobile: settingsRow.mobile,
+      customerEmail: '',
+      isWalkIn: false,
+      serviceId: 'srv-haircut',
+      serviceName: 'Signature Haircut',
+      date: today,
+      startMinutes: Math.min(20 * 60, Math.max(9 * 60, nowMinutes + 30)),
+      endMinutes: Math.min(20 * 60 + 30, Math.max(9 * 60 + 30, nowMinutes + 60)),
+      durationMinutes: 30,
+      basePrice: 150,
+      discountAmount: 0,
+      finalAmount: 150,
+      status: 'Pending',
+      paymentMethod: 'cash',
+      paymentStatus: 'unpaid',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    broadcastAdminEvent('test:alert', {
+      booking: sampleBooking,
+      targetMobile: `+91 ${settingsRow.mobile}`,
+      triggeredBy: req.adminPrincipal?.username || 'admin',
+    });
+
+    res.json({results, providers: getMobileAlertProviderStatus(), testBooking: sampleBooking});
   } catch (err) {
     console.error('Test alert failed:', err);
     res.status(500).json({error: 'Could not send test alert.'});
@@ -1919,8 +2971,13 @@ async function startServer() {
     });
   }
 
+  await cleanupExpiredRecords();
+  setInterval(() => {
+    cleanupExpiredRecords();
+  }, 60 * 60 * 1000).unref();
+
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Atul Salon server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Salon booking server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

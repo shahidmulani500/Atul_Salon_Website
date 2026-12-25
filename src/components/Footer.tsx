@@ -33,7 +33,7 @@ export const Footer: React.FC<{route?: AppRoute; navigate: (to: string) => void}
             <div className="flex items-center gap-2.5">
               <span className="w-9 h-9 rounded-lg bg-white border border-token p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
                 <img
-                  src="/assets/aistudio/barber_8d27f3a7.jpeg"
+                  src={settings.logoUrl || '/assets/aistudio/barber_8d27f3a7.jpeg'}
                   alt={`${brand} logo`}
                   className="w-full h-full object-contain"
                 />
@@ -123,7 +123,7 @@ export const Footer: React.FC<{route?: AppRoute; navigate: (to: string) => void}
               </a>
               <span aria-hidden="true" className="text-ink-muted">·</span>
               <a
-                href={`https://wa.me/91${settings.mobile}?text=${encodeURIComponent('Hi Atul Salon, I have a question about booking a slot.')}`}
+                href={`https://wa.me/91${settings.mobile}?text=${encodeURIComponent(`Hi ${settings.brandName}, I have a question about booking a slot.`)}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--status-success)] hover:underline"
